@@ -220,7 +220,7 @@ test('unchanged status and a layout storm do not recreate UI or rescan windows',
   for (let i=0;i<300;i++) layout(m);
   assert.ok(m.timers.size<=2);
   m.tick(60_000);
-  assert.deepEqual(m.scans,['STUIStatusBar']);
+  assert.deepEqual(m.scans,['STUIStatusBar','_UIStatusBar']);
   assert.equal(m.writes.length,0);
   assert.equal(panel(m),u);
   assert.equal(m.timers.size,1);
@@ -421,4 +421,229 @@ test('bursts of data notifications have a bounded trailing refresh',()=>{
   m.tick(200);
   assert.deepEqual(displayed(m),['100']);
   assert.equal(m.timers.size,1);
+});
+// Extra panel tests
+// A pull-down can introduce a second status bar, with its own data availability.
+function pullDown(m, ready=true) {
+  const bar=m.make('STUIStatusBar',m.bar.frame(),m.win);
+  const foreground=m.make(m.foreground.name,bar.bounds(),bar);
+  const group=m.make(m.group.name,m.group.frame(),foreground);
+  const cell=m.make(m.cell.name,m.cell.frame(),group);
+  const battery=m.make(m.battery.name,m.battery.frame(),group);
+  const label=m.make('STUIStatusBarStringView',[24,2,25,15],group);
+  label.setText_('LTE');
+  const x={bar,foreground,group,cell,battery,label,ready};
+  const data=()=>x.ready?m.bar.currentData():null;
+  Object.assign(bar,{foregroundView:()=>foreground,currentData:data,currentAggregatedData:data});
+  Object.assign(battery,{chargePercent:()=>m.state.charge,chargingState:()=>0,saverModeActive:()=>false});
+  cell.numberOfActiveBars=()=>m.state.cell;
+  x.layout=()=>m.fire('STUIStatusBar','layoutSubviews',bar);
+  x.update=()=>m.fire('STUIStatusBar','updateWithData:',bar,data());
+  x.moved=()=>m.fire('_UIBatteryView','didMoveToWindow',battery);
+  x.close=()=>{bar.removeFromSuperview();x.moved();};
+  x.root=()=>bar.viewWithTag_(73812041);
+  x.moved();
+  return x;
+}
+const onMobile=m=>{m.state.wifi=-1;m.wifi.removeFromSuperview();};
+test('a pull-down bar with missing data uses a recent reading on the first frame',()=>{
+  const m=boot({},undefined,onMobile);
+  const x=pullDown(m,false);
+  assert.ok(x.root() && !x.root().isHidden(),'incoming bar should show a replacement on attach');
+  assert.ok(x.battery.isHidden() && x.label.isHidden());
+  for(let i=0;i<50;i++) {
+    x.layout(); m.tick(16);
+    assert.ok(x.battery.isHidden() && x.label.isHidden());
+  }
+  x.ready=true; m.state.charge=0.52; x.update(); m.tick(125);
+  assert.ok(m.walk(x.root()).some(v=>v.text()==='52' && !v.isHidden()));
+  x.close(); m.tick(300);
+  assert.ok(!x.root() && !x.battery.isHidden() && !x.label.isHidden());
+  assert.ok(m.bar.viewWithTag_(73812041) && m.battery.isHidden());
+});
+test('a native LTE label unhidden mid-swipe is suppressed in the same layout',()=>{
+  const m=boot({},undefined,onMobile), x=pullDown(m);
+  assert.ok(x.root() && x.battery.isHidden() && x.label.isHidden());
+  m.tick(16);
+  x.label.setHidden_(false);
+  x.layout();
+  assert.ok(x.label.isHidden(),'must not wait for a trailing timer to hide LTE');
+  m.toggle(false);
+  assert.ok(!m.battery.isHidden() && !x.battery.isHidden() && !x.label.isHidden());
+});
+test('a second radio label in a sibling transition group does not double up',()=>{
+  const m=boot({},undefined,onMobile), x=pullDown(m);
+  const sibling=m.make(x.group.name,x.group.frame(),x.foreground);
+  const carrier=m.make('STUIStatusBarStringView',[15,22,90,16],x.foreground);
+  carrier.setText_('Verizon');
+  const duplicate=m.make(x.label.name,x.label.frame(),sibling);
+  duplicate.setText_('LTE');
+  if (m.hooks.has(duplicate.name+'.didMoveToWindow')) m.fire(duplicate.name,'didMoveToWindow',duplicate);
+  m.tick(16); x.layout();
+  assert.ok(duplicate.isHidden() && x.label.isHidden(),'suppress both native LTE labels on arrival');
+  assert.ok(!carrier.isHidden(),'preserve left-hand carrier text');
+  duplicate.setText_('11:59');
+  x.update(); m.tick(125);
+  assert.ok(!duplicate.isHidden(),'release reused labels');
+  x.close(); m.tick(300);
+  assert.ok(!x.root() && !x.label.isHidden() && !x.battery.isHidden());
+});
+test('a panel moving from zero geometry to a valid frame mounts on its first valid layout',()=>{
+  const m=boot({},undefined,onMobile), x=pullDown(m);
+  x.close(); m.tick(300);
+  const frame=x.battery.frame();
+  x.battery.setFrame_([0,0,0,0]);
+  m.win.addSubview_(x.bar); x.moved(); m.tick(16);
+  x.battery.setFrame_(frame); x.layout();
+  assert.ok(x.root() && x.battery.isHidden());
+});
+test('a panel closed mid-transition cannot remount or affect the original on retry',()=>{
+  const m=boot({},undefined,onMobile), x=pullDown(m,false);
+  m.tick(16); x.layout(); x.close();
+  x.ready=true;
+  m.tick(2000);
+  assert.ok(!x.root() && !x.label.isHidden() && !x.battery.isHidden());
+  assert.ok(m.bar.viewWithTag_(73812041) && m.battery.isHidden());
+  assert.equal(m.timers.size,1);
+});
+test('Control Center chooses one capsule as compact and expanded bars crossfade',()=>{
+  const m=boot({},undefined,onMobile);
+  const cc=m.make('CCUIStatusBar',[0,0,402,130],m.win);
+  const c=pullDown(m), e=pullDown(m);
+  let mix=.1;
+  cc.expandedStatusBar=()=>e.bar;
+  cc.compactTrailingAlpha=()=>1-mix;
+  cc.expandedTrailingAlpha=()=>mix;
+  const attach=x=>{
+    cc.addSubview_(x.bar);
+    m.fire('STUIStatusBar','didMoveToWindow',x.bar);
+  };
+  attach(c); attach(e);
+  for(const a of [.1,.25,.5,.9,1,.65,.25,0]) {
+    mix=a;
+    m.fire('CCUIStatusBar','setExpandedTrailingAlpha:',cc,mix);
+    c.layout(); e.layout(); m.tick(20);
+    assert.equal(c.root().isHidden(),mix>=.5);
+    assert.equal(e.root().isHidden(),mix<.5);
+    assert.ok([c,e].every(x=>x.label.isHidden() && x.battery.isHidden()));
+  }
+  c.close();
+  m.fire('STUIStatusBar','didMoveToWindow',c.bar);
+  assert.ok(!e.root().isHidden());
+  assert.ok(!c.battery.isHidden());
+  assert.ok(!m.bar.viewWithTag_(73812041).isHidden());
+  m.toggle(false);
+  assert.ok(!e.label.isHidden() && !e.battery.isHidden());
+});
+test('small Control Center trailing region and alternate UIKit status bar class',()=>{
+  const m=boot({},undefined,onMobile), cc=m.make('CCUIStatusBar',[0,0,402,100],m.win);
+  const bar=m.make('_UIStatusBar',[290,10,100,38],cc);
+  const b=m.make('_UIBatteryView',[65,10,26,13],bar);
+  b.chargePercent=()=>0.64;
+  bar.currentData=m.bar.currentData;
+  m.fire('_UIStatusBar','didMoveToWindow',bar);
+  assert.ok(b.isHidden() && bar.viewWithTag_(73812041));
+  const label=m.make('_UIStatusBarStringView',[26,9,29,15],bar);
+  label.setText_('5G\u202fUW');
+  m.fire(label.name,'setText:',label,label.text());
+  assert.ok(label.isHidden());
+  assert.ok(m.walk(bar.viewWithTag_(73812041)).some(v=>v.text()==='5G UW'));
+  label.setText_('Verizon');
+  m.fire(label.name,'setText:',label,label.text());
+  assert.ok(!label.isHidden());
+});
+test('percentage and network suppression is scoped and immediate after a visibility reset',()=>{
+  const m=boot({},undefined,onMobile), x=pullDown(m);
+  const pct=m.make(x.label.name,[24,2,24,15],x.group);
+  pct.setText_('76 %');
+  m.fire(pct.name,'didMoveToWindow',pct);
+  assert.ok(pct.isHidden());
+  for (const view of [x.label,x.battery,pct]) {
+    view.setHidden_(false);
+    m.fire(view.name,'setHidden:',view,false);
+    assert.ok(view.isHidden());
+  }
+  for (const text of ['16:22','Verizon','Work','Focus','SOS']) {
+    pct.setText_(text);
+    m.fire(pct.name,'setText:',pct,text);
+    assert.ok(!pct.isHidden());
+  }
+  const other=m.make(pct.name,[20,22,30,18],x.foreground);
+  other.setText_('5G');
+  m.fire(other.name,'didMoveToWindow',other);
+  assert.ok(!other.isHidden());
+});
+test('incomplete pull-down never extends the life of a borrowed reading',()=>{
+  const m=boot({},undefined,onMobile), x=pullDown(m,false);
+  x.battery.chargePercent=()=>NaN;
+  for(let i=0;i<75;i++){x.update();m.tick(16);}
+  assert.ok(x.root() && x.battery.isHidden());
+  m.tick(300);
+  assert.equal(x.root(),null);
+  assert.ok(!x.battery.isHidden() && !x.label.isHidden());
+  assert.ok(m.battery.isHidden());
+  x.ready=true; x.battery.chargePercent=()=>0.19;
+  x.update();
+  assert.ok(x.root() && x.battery.isHidden());
+  assert.ok(m.walk(x.root()).some(v=>v.text()==='19'));
+});
+test('a previous session cannot seed an incoming panel after switch-off',()=>{
+  const m=boot({},undefined,onMobile);
+  m.toggle(false); m.state.available=false;
+  m.toggle(true);
+  const x=pullDown(m,false);
+  assert.ok(!x.root() && !x.battery.isHidden());
+});
+test('overlapping native bars never draw two visible CELL captions, even after a cancelled pull',()=>{
+  const m=boot({},undefined,onMobile), main=panel(m);
+  const captions=()=>m.walk().filter(v=>{
+    if(v.text()!=='CELL') return false;
+    for(let a=v;a;a=a.superview()) if(a.isHidden())return false;
+    return true;
+  });
+  for(let i=0;i<12;i++) {
+    const x=pullDown(m);
+    x.label.removeFromSuperview();
+    x.update();
+    assert.equal(captions().length,1);
+    assert.ok(main.isHidden() && !x.root().isHidden());
+    x.bar.setHidden_(true);
+    m.fire('STUIStatusBar','setHidden:',x.bar,true);
+    assert.ok(!main.isHidden());
+    assert.equal(captions().length,1);
+    x.bar.setHidden_(false);
+    m.fire('STUIStatusBar','setHidden:',x.bar,false);
+    assert.equal(captions().length,1);
+    x.close();
+    assert.ok(!main.isHidden());
+    assert.equal(captions().length,1);
+  }
+  m.tick(2000);
+  assert.equal(m.timers.size,1);
+  assert.equal(m.scans.length,2);
+});
+test('distinct status bars that do not overlap stay visible',()=>{
+  const m=boot({},undefined,onMobile), main=panel(m), x=pullDown(m);
+  x.bar.setFrame_([0,82,402,59]);
+  x.update();
+  assert.ok(!x.root().isHidden() && !main.isHidden());
+  x.bar.setFrame_([0,0,402,59]); x.update();
+  assert.ok(!x.root().isHidden() && main.isHidden());
+  x.close();
+  assert.ok(!main.isHidden());
+});
+test('items attached while hidden get a capsule immediately when first revealed',()=>{
+  const m=boot({},undefined,x=>{onMobile(x); x.battery.setHidden_(true);});
+  assert.equal(panels(m).length,0);
+  m.battery.setHidden_(false);
+  m.fire(m.battery.name,'setHidden:',m.battery,false);
+  assert.ok(panel(m) && m.battery.isHidden());
+  const v=m.make('STUIStatusBarStringView',[25,2,24,16],m.group);
+  v.setText_('CELL'); v.setHidden_(true);
+  m.fire(v.name,'didMoveToWindow',v);
+  v.setHidden_(false);
+  m.fire(v.name,'setHidden:',v,false);
+  assert.ok(v.isHidden());
+  m.toggle(false);
+  assert.ok(!v.isHidden());
 });
