@@ -1,0 +1,45 @@
+{
+  "id": "io.github.strezzy.pulse",
+  "name": "Pulse (ALPHA)",
+  "version": "0.1.0",
+  "author": "Strezzy",
+  "section": "Animations",
+  "description": "ALPHA - untested on device. A soft icon-colored halo for numeric badges and optional repeated hops.",
+  "prefs": [
+    {
+      "kind": "note",
+      "title": "ALPHA - device testing in progress."
+    },
+    {
+      "key": "newOnly",
+      "title": "Trigger only on new",
+      "kind": "switch",
+      "default": false
+    },
+    {
+      "kind": "note",
+      "title": "Off repeats while a numeric badge is present. On reacts briefly to count increases."
+    },
+    {
+      "key": "glow",
+      "kind": "switch",
+      "title": "Icon color glow",
+      "default": true
+    },
+    {
+      "key": "bounce",
+      "kind": "switch",
+      "title": "Bounce",
+      "default": true
+    },
+    {
+      "key": "strength",
+      "kind": "slider",
+      "title": "Glow intensity (%)",
+      "min": 5,
+      "max": 65,
+      "step": 1,
+      "default": 32
+    }
+  ]
+}
