@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Pulse 0.1.16 | JinSB source
+// Pulse 0.1.17 | JinSB source
 (() => {
   const V=cls("UIView"), tag=73148102;
   let last=new Map(), active=true, stop, warned=false;
   const enabled=k=>pref(k)==null || !!pref(k);
+  let blendMask;
   const wraps=new Map();
   function dropWrap(v){
     const key=String(v.hash()), bundle=wraps.get(key);
@@ -78,14 +79,6 @@
     group.setRepeatCount_(1e8);
     halo.setAlpha_(0);
     halo.layer().addAnimation_forKey_(group,"pulse.breathe");
-    if(pref("style")==="Cartoon Chaos"){
-      for(let j=1;j<=3;j++){
-        const echo=V.new(), m=cls("UIImageView").alloc().initWithImage_(feather);
-        echo.setFrame_([0,0,size,size]);m.setFrame_([0,0,size,size]);
-        echo.setMaskView_(m);echo.setBackgroundColor_(halo.backgroundColor());
-        echo.setAlpha_(0);echo.setTag_(tag+1+j);carrier.addSubview_(echo);
-      }
-    }
     carrier.addSubview_(halo);
     whenGone(carrier,"removeFromSuperview",0);
     v.insertSubview_atIndex_(carrier,0);
@@ -186,14 +179,24 @@
         dropWrap(v);bundle=null;
       }
       if(!bundle){
-        const host=V.new(), rows=[], count=24;
+        const host=V.new(), rows=[], count=40;
+        if(!blendMask){
+          const bytes=cls("NSData").alloc().initWithBase64EncodedString_options_("iVBORw0KGgoAAAANSUhEUgAAAAIAAABACAQAAACaL27IAAAAbUlEQVR4nNXEEQKAQAAAwdU0PE3TNEzTNA3TNA3TNE3DNE3TME23vtHAIIKREcbGGAyYmGBqipkZ5uZYWGBpiZUV1tbY2GBri50d9vY4OODoiJMTzs64uODqipsb7u54eODpiZcX3t74+ODnP73a4eEfSpzEqAAAAABJRU5ErkJggg==",0);
+          blendMask=cls("UIImage").imageWithData_(bytes);
+        }
         host.setFrame_(rect);host.setAlpha_(0);host.setUserInteractionEnabled_(false);
         host.setAccessibilityElementsHidden_(true);
         const art=image.respondsToSelector_("image") ? image.image() : null;
         for(let i=0;i<count;i++){
-          const y0=h*i/count, y1=h*(i+1)/count;
+          // Blend adjacent samples over one row, keeping source coordinates aligned.
+          const step=h/count, y0=Math.max(0,(i-.5)*step);
+          const depth=Math.min(h-y0,(i===0?1.5:2)*step);
           const row=V.new();
-          row.setFrame_([0,y0,w,y1-y0+.45]);row.setClipsToBounds_(true);
+          row.setFrame_([0,y0,w,depth]);row.setClipsToBounds_(true);
+          if(i && blendMask){
+            const mask=cls("UIImageView").alloc().initWithImage_(blendMask);
+            mask.setFrame_([0,0,w,step*2]);row.setMaskView_(mask);
+          }
           const copy=art ? cls("UIImageView").alloc().initWithImage_(art) : image.snapshotViewAfterScreenUpdates_(false);
           if(!copy) throw Error("No icon artwork");
           copy.setFrame_([0,-y0,w,h]);
@@ -210,8 +213,8 @@
         const ease=n=>{const a=Math.max(0,Math.min(1,n));return a*a*(3-2*a);};
         const wave=times.map(t=>ease((t-.07-.15*u)/.14)*ease((.55-.145*u-t)/.095));
         // Keep widths positive. The opposing lobes and waist move through the artwork.
-        const offset=wave.map((q,k)=>w*q*.19*Math.sin(2*Math.PI*(u+.45*(.36-times[k]))));
-        const width=wave.map((q,k)=>1-q*(.12+.49*Math.exp(-19*(u-.5+.6*(.36-times[k]))**2)));
+        const offset=wave.map((q,k)=>w*q*.14*Math.sin(2*Math.PI*(u+.45*(.36-times[k]))));
+        const width=wave.map((q,k)=>1-q*(.09+.42*Math.exp(-14*(u-.5+.6*(.36-times[k]))**2)));
         play(row,"pulse.bend",[track("transform.translation.x",offset),track("transform.scale.x",width)]);
       });
       const show=[0,1,1,1,1,1,1,1,1,1,0,0,0,0,0,0,0];
@@ -222,19 +225,8 @@
     if(!bent) play(image,"pulse.rubber",motion);
     const c=enabled("glow") && v.viewWithTag_(tag);
     if(c){
-      play(c,"pulse.follow",motion.concat(track("opacity",[1,1,1,1,1,1,1,1,1,1,1,.9,0,0,.78,1,1])));
-      // Three feathered echoes form a tapered arc behind the twisting icon.
-      for(let j=1;j<=3;j++){
-        const echo=c.viewWithTag_ && c.viewWithTag_(tag+1+j);
-        if(!echo) continue;
-        const strength=Math.min(.65,Math.max(.05,Number(pref("strength")||32)/100));
-        play(echo,"pulse.arc",[
-          track("opacity",[0,0,0,.25,.7,1,1,1,1,1,.65,.25,0,0,0,0,0].map(n=>n*strength*(.95-.2*j))),
-          track("transform.translation.x",times.map(t=>-h*.135*j*Math.sin(Math.PI*t))),
-          track("transform.translation.y",times.map(t=>h*.031*j*j*Math.sin(Math.PI*t))),
-          track("transform.scale",times.map(()=>1-.12*j))
-        ]);
-      }
+      // Fade before the bend separates from the rectangular halo.
+      play(c,"pulse.follow",motion.concat(track("opacity",[1,.72,0,0,0,0,0,0,0,1,1,.9,0,0,.78,1,1])));
     }
     if(!b || b.isDescendantOfView_(image)) return;
     play(b,"pulse.badge",[
