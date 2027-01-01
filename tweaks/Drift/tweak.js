@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Drift 0.1.10 · Strezzy
+// Drift 0.1.11 · Strezzy
 (() => {
   const rnd = Math.random, V = cls("UIView"), C = cls("UIColor");
   const styles = {
@@ -17,7 +17,64 @@
   function drop(v) {
     try { v.removeFromSuperview(); } catch (_) {}
   }
+  // Freeze only our own containers. The icon and folder clocks stay untouched.
+  let frozen=[], paused=false, cachePending=null, epoch=0;
+  function covered(){
+    try{
+      const app=cls("UIApplication").sharedApplication();
+      if(app && app.respondsToSelector_("_accessibilityFrontMostApplication")){
+        const front=app._accessibilityFrontMostApplication();
+        if(front && (!front.respondsToSelector_("bundleIdentifier") ||
+           front.bundleIdentifier()!=="com.apple.springboard")) return true;
+      }
+    }catch(_){}
+    try{
+      if(root){
+        const win=root.window();
+        return !win || root.isHidden() || root.alpha()<0.01 ||
+               win.isHidden() || win.alpha()<0.01;
+      }
+    }catch(_){}
+    return false;
+  }
+  function syncVisibility(){
+    if(!enabled || failed) return;
+    const hide=!!covered();
+    if(hide===paused) return;
+    try{
+      const now=Number(cls("NSProcessInfo").processInfo().systemUptime());
+      if(!Number.isFinite(now)) return;
+      if(hide){
+        for(const v of host?[host,...deposits]:[]){
+          try{
+            const layer=v.layer(), parent=layer.superlayer();
+            const start=Number(parent.convertTime_fromLayer_(now,null));
+            const begin=Number(layer.beginTime());
+            if(!Number.isFinite(start-begin)) continue;
+            layer.setSpeed_(0);
+            try{layer.setTimeOffset_(start-begin);}
+            catch(e){layer.setSpeed_(1);continue;}
+            frozen.push({layer,parent,start,begin});
+          }catch(_){}
+        }
+        paused=true; ++epoch;
+      }else{
+        for(const {layer,parent,start,begin} of frozen){
+          try{
+            const end=Number(parent.convertTime_fromLayer_(now,null));
+            if(Number.isFinite(end)) layer.setBeginTime_(begin+end-start);
+          }catch(_){}
+          try{layer.setTimeOffset_(0);}catch(_){}
+          try{layer.setSpeed_(1);}catch(_){}
+        }
+        frozen=[]; paused=false;
+        if(cachePending){const f=cachePending;cachePending=null;f();}
+        if(!host) refresh();
+      }
+    }catch(_){}
+  }
   function reset() {
+    frozen=[]; paused=false; cachePending=null;
     deposits.forEach(drop);
     deposits = [];
     if (host) drop(host);
@@ -292,8 +349,10 @@
       if (settled.length) {
         const owner = host, token = generation;
         try {
-          after(lastGrowth + 0.25, () => {
+          const schedule=()=>{const mark=epoch; after(lastGrowth + 0.25, () => {
             if (!enabled || generation !== token || host !== owner) return;
+            if(paused){cachePending=schedule;return;}
+            if(mark!==epoch){schedule();return;}
             for (const bank of settled) {
               try {
                 const layer = bank.layer(), scale = Number(bank.contentScaleFactor());
@@ -302,7 +361,8 @@
                 layer.setShouldRasterize_(true);
               } catch (_) { /* Keep live grains on unsupported bridges. */ }
             }
-          });
+          });};
+          schedule();
         } catch (_) { /* Growth and live rendering still work without a timer. */ }
       }
       if (!deposits.length) log("Drift: no matching icon images, using front layer");
@@ -314,6 +374,8 @@
   function refresh() {
     if (!enabled || failed) return;
     try {
+      if(paused && root && root.window()) return;
+      if(paused && root) reset();
       const r = root && root.window() ? root : views("SBRootFolderView").find(x => x.window());
       if (!r) { reset(); return; }
       const b = r.bounds(), w = b[2], h = b[3];
@@ -326,6 +388,7 @@
       host = mount(root,[0,0,w,h],mode === "Behind icons" || !mode);
       build(w,h,mode);
       signature = size;
+      syncVisibility();
     } catch (e) {
       reset(); failed = true;
       log("Drift paused. Toggle to retry: "+String(e));
@@ -340,6 +403,7 @@
       if (enabled && generation === id) { failed = false; reset(); refresh(); }
     });
   });
+  every(0.5,syncVisibility);
   every(6,refresh);
   refresh();
 })();
