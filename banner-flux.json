@@ -1,0 +1,37 @@
+{
+  "name": "Banner Flux Preview",
+  "description": "Experimental test feed",
+  "packages": [
+    {
+      "id": "io.github.strezzy.bannerflux",
+      "name": "Banner Flux",
+      "author": "Strezzy",
+      "version": "0.1.0",
+      "section": "Animations",
+      "description": "Experimental banner motion. While enabled, tap Test Notification either way for a three-second sample banner.",
+      "prefs": [
+        {
+          "key": "style",
+          "kind": "choice",
+          "title": "Animation",
+          "options": [
+            "Soft Bounce",
+            "Glass Pill"
+          ],
+          "default": "Soft Bounce"
+        },
+        {
+          "key": "test",
+          "kind": "switch",
+          "title": "Test Notification",
+          "default": false
+        },
+        {
+          "kind": "note",
+          "title": "Tap the switch in either direction to replay the preview."
+        }
+      ],
+      "script": "(() => {\nlet enabled=true, last=!!pref(\"test\"), overlay=null, seen=new Set(), stop;\nfunction animate(view,glass) {\n  function track(path,values) {\n    const a=cls(\"CAKeyframeAnimation\").animationWithKeyPath_(path);\n    a.setValues_(values);\n    a.setDuration_(glass ? .48 : .42);\n    view.layer().addAnimation_forKey_(a,\"bannerflux.\"+path);\n  }\n  track(\"transform.translation.y\",glass?[-68,-60,-39,-16,-3,1,0]:[-44,-20,0,6,3,-1,0]);\n  if(glass) track(\"transform.scale\",[.32,.43,.68,.89,.99,1.012,1]);\n}\nfunction clear() {\n  const w=overlay; overlay=null;\n  if(w) { w.setHidden_(true); w.setRootViewController_(null); }\n}\nfunction preview(glass) {\n  clear();\n  const app=cls(\"UIApplication\").sharedApplication();\n  const host=app.keyWindow() || app.windows().find(w=>!w.isHidden() && w.windowScene());\n  if(!host || !host.windowScene()) return log(\"Banner Flux needs an active scene\");\n  const w=cls(\"UIWindow\").alloc().initWithWindowScene_(host.windowScene());\n  if(!w) return;\n  overlay=w;\n  try {\n    after(3,()=>{if(overlay===w) clear();});\n    const width=host.bounds()[2], size=Math.min(width-24,420);\n    const color=cls(\"UIColor\");\n    w.setFrame_([0,0,width,160]);\n    w.setUserInteractionEnabled_(false);\n    w.setWindowLevel_(2100);\n    w.setBackgroundColor_(color.clearColor());\n    const root=cls(\"UIViewController\").new();\n    w.setRootViewController_(root);\n    root.view().setBackgroundColor_(color.clearColor());\n    const card=cls(\"UIVisualEffectView\").alloc().initWithEffect_(cls(\"UIBlurEffect\").effectWithStyle_(2));\n    card.setFrame_([(width-size)/2,62,size,74]);\n    card.layer().setCornerRadius_(28);\n    card.setClipsToBounds_(true);\n    root.view().addSubview_(card);\n    function line(y,title,bold) {\n      const l=cls(\"UILabel\").new();\n      l.setFrame_([21,y,size-42,22]);\n      l.setText_(title); l.setTextColor_(color.whiteColor());\n      l.setFont_(bold?cls(\"UIFont\").boldSystemFontOfSize_(16):cls(\"UIFont\").systemFontOfSize_(15));\n      card.contentView().addSubview_(l);\n    }\n    line(14,\"Banner Flux\",true);\n    line(37,\"Test notification  ·  \"+(glass?\"Glass Pill\":\"Soft Bounce\"),false);\n    whenGone(w,\"setHidden:\",1);\n    w.setHidden_(false);\n    animate(card,glass);\n   \n  } catch(e) {clear(); log(\"Banner Flux preview unavailable\");}\n}\nonPrefs(()=>{\n  const value=!!pref(\"test\");\n  if(value===last) return;\n  last=value;\n  if(enabled) preview(pref(\"style\")===\"Glass Pill\");\n});\nfunction scan(){\n  const next=new Set();\n  for(const v of views(\"NCNotificationShortLookView\")){\n    if(!v.window() || v.isHidden() || v.bounds()[2]<100) continue;\n    let p=v.superview();\n    for(let i=0;p && i<14;i++,p=p.superview()){\n      if(!hosts.some(c=>p.isKindOfClass_(c))) continue;\n      const id=String(v.hash()); next.add(id);\n      if(!seen.has(id)) animate(v,pref(\"style\")===\"Glass Pill\");\n      break;\n    }\n  }\n  seen=next;\n}\nconst hosts=[\"BNBannerContextView\",\"BNBannerHostView\"].map(n=>cls(n)).filter(Boolean);\nfunction start(){\n  if(hosts.length && !stop) stop=every(.15,()=>{try{if(enabled) scan();}catch(e){stop();stop=null;log(\"Banner Flux paused banner detection\");}});\n}\nonSwitch(on=>{\n  enabled=!!on; last=!!pref(\"test\");\n  if(enabled) start();\n  else {if(stop) stop(); stop=null; seen.clear(); clear();}\n});\nstart();\n})();"
+    }
+  ]
+}
