@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Pulse 0.1.17 | JinSB source
+// Pulse 0.1.18 | JinSB source
 (() => {
   const V=cls("UIView"), tag=73148102;
   let last=new Map(), active=true, stop, warned=false;
@@ -134,7 +134,7 @@
     }
     ring.setFrame_([x-.2*w,y-.2*d,1.4*w,1.4*d]);
     const flash=cls("CAAnimationGroup").animation();
-    if(duration===1.04) flash.setAnimations_([
+    if(duration===1.19) flash.setAnimations_([
       part("opacity",[0,0,0,0,.9,.55,.2,0,0,0,0,0,0,0,0,0,0]),
       part("transform.scale",[1,1,1,1,1.1,1.42,1.65,1.75,1.75,1.75,1.75,1.75,1.75,1.75,1.75,1.75,1.75])
     ]);
@@ -149,25 +149,29 @@
     // Pull, wring, release, pop open and recoil.
     const times=[0,.06,.12,.19,.25,.31,.37,.43,.49,.55,.61,.67,.72,.8,.88,.94,1];
     const rise=h*(.45+.55*factor);
-    function track(path,a){
+    // Add a planted crouch without retiming the airborne sequence.
+    const duration=1.19;
+    const keys=[0,.055,.125,.162,...times.slice(1).map(t=>.15+1.04*t)].map(t=>t/duration);
+    const crouch=[.79,.29,.27];
+    function track(path,a,lead=[a[0],a[0],a[0]]){
       const k=cls("CAKeyframeAnimation").animationWithKeyPath_(path);
-      k.setValues_(a);k.setKeyTimes_(times);k.setDuration_(1.04);return k;
+      k.setValues_([a[0],...lead,...a.slice(1)]);k.setKeyTimes_(keys);k.setDuration_(duration);return k;
     }
     function play(view,key,tracks){
       const group=cls("CAAnimationGroup").animation();
-      group.setAnimations_(tracks);group.setDuration_(1.04);
+      group.setAnimations_(tracks);group.setDuration_(duration);
       view.layer().addAnimation_forKey_(group,key);
     }
     const x=[0,0,.01,.03,.02,0,-.02,0,.01,0,0,0,0,-.02,.01,0,0];
-    const sy=[1,.9,1.23,1.42,1.49,1.43,1.36,1.35,1.25,.76,1.13,1.16,.68,1.17,.92,1.03,1];
+    const sy=[1,.9,1.23,1.42,1.49,1.43,1.36,1.35,1.25,.76,1.13,1.16,.56,1.17,.92,1.03,1];
     // Plant bottom edge during pull. Release bottom into an upward snap.
-    const y=[0,.05,-.115,-.21,-.245,-.29,-.32,-.32,-.42,-.54,-.46,-.21,.15,-.09,.04,-.015,0];
+    const y=[0,.05,-.115,-.21,-.245,-.29,-.32,-.32,-.42,-.54,-.46,-.21,.22,-.09,.04,-.015,0];
     const sx=[1,1.08,.91,.87,.84,.83,.82,.82,.94,1.38,.91,.84,1.24,.86,1.08,.97,1];
     const angle=[0,0,.07,.16,.1,-.04,-.16,-.16,.12,-.12,.06,0,0,-.1,.05,-.02,0];
     const motion=[
       track("transform.translation.x",x.map(n=>h*n)),
-      track("transform.translation.y",y.map((n,i)=>n*h+(i>=4 && i<=11 ? (rise-h)*n : 0))),
-      track("transform.scale.x",sx),track("transform.scale.y",sy),track("transform.rotation.z",angle),
+      track("transform.translation.y",y.map((n,i)=>n*h+(i>=4 && i<=11 ? (rise-h)*n : 0)),crouch.map(s=>h*(1-s)/2)),
+      track("transform.scale.x",sx,[1.06,1.15,1.16]),track("transform.scale.y",sy,crouch),track("transform.rotation.z",angle),
       track("transform.rotation.y",[0,0,.08,.19,.12,-.07,-.18,-.18,.14,-.18,.12,0,0,0,0,0,0])
     ];
     let bent=false;
@@ -226,15 +230,15 @@
     const c=enabled("glow") && v.viewWithTag_(tag);
     if(c){
       // Fade before the bend separates from the rectangular halo.
-      play(c,"pulse.follow",motion.concat(track("opacity",[1,.72,0,0,0,0,0,0,0,1,1,.9,0,0,.78,1,1])));
+      play(c,"pulse.follow",motion.concat(track("opacity",[1,.72,0,0,0,0,0,0,0,1,1,.9,0,0,.78,1,1],[.8,.32,.25])));
     }
     if(!b || b.isDescendantOfView_(image)) return;
     play(b,"pulse.badge",[
       track("transform.translation.x",[0,0,.06,.085,.03,-.09,-.15,-.16,-.1,.08,.01,-.02,.02,-.04,.015,0,0].map(n=>n*h)),
-      track("transform.translation.y",[0,-.045,-.34,-.62,-.67,-.61,-.58,-.57,-.56,-.48,-.51,-.25,.08,-.17,.035,-.02,0].map(n=>n*rise)),
-      track("transform.scale.y",[1,.84,1.25,1.13,.85,1.05,1,1,1,1,1,1.14,.68,1.2,.92,1.05,1])
+      track("transform.translation.y",[0,-.045,-.34,-.62,-.67,-.61,-.58,-.57,-.56,-.48,-.51,-.25,.44,-.17,.035,-.02,0].map((n,i)=>i===12?n*h:n*rise),crouch.map(s=>h*(1-s))),
+      track("transform.scale.y",[1,.84,1.25,1.13,.85,1.05,1,1,1,1,1,1.14,.68,1.2,.92,1.05,1],[.95,.69,.65])
     ]);
-    ripple(b,track,1.04);
+    ripple(b,track,duration);
   }
   function hop(v,badge){
     const factor=Math.min(200,Math.max(50,Number(pref("height"))||100))/100;
