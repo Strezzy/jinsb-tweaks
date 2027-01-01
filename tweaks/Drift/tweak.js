@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Drift 0.1.9 · Strezzy
+// Drift 0.1.10 · Strezzy
 (() => {
   const rnd = Math.random, V = cls("UIView"), C = cls("UIColor");
   const styles = {
@@ -167,7 +167,15 @@
         const dx = Math.max(0,r-Math.min(x,width-x));
         return r-Math.sqrt(Math.max(0,r*r-dx*dx));
       }
+      // Only the one-shot powder growth belongs in the raster cache.
+      const settled = [];
+      let lastGrowth = 0;
       function powder(strip,width,widget) {
+        const bank = V.new();
+        bank.setFrame_([0,0,width,20]);
+        bank.setUserInteractionEnabled_(false);
+        strip.addSubview_(bank);
+        settled.push(bank);
         const depth = (1.4+4.3*density/100)*depthSetting/100*Math.min(1,width/50);
         const radius = shoulder(width,widget);
         // Measure the curve at each grain center. Keep the diameter independent
@@ -196,8 +204,10 @@
           // Start in separate patches, then fill toward the corners.
           const delay = Math.floor(4*rnd()+2*(1-edge));
           a.setValues_([...Array(delay+1).fill(0.001),0.18,0.42,0.66,0.84,0.94,1]);
-          a.setDuration_(duration*(0.65+0.35*rnd()));
-          strip.addSubview_(grain);
+          const growth = duration*(0.65+0.35*rnd());
+          lastGrowth = Math.max(lastGrowth,growth);
+          a.setDuration_(growth);
+          bank.addSubview_(grain);
           layer.addAnimation_forKey_(a,"drift.powder.grow");
         }
       }
@@ -278,6 +288,22 @@
           animate(v,"position",path,period*3,phase);
           animate(v,"opacity",alpha,period*3,phase);
         }
+      }
+      if (settled.length) {
+        const owner = host, token = generation;
+        try {
+          after(lastGrowth + 0.25, () => {
+            if (!enabled || generation !== token || host !== owner) return;
+            for (const bank of settled) {
+              try {
+                const layer = bank.layer(), scale = Number(bank.contentScaleFactor());
+                if (!(scale >= 1 && scale <= 4)) continue;
+                layer.setRasterizationScale_(scale);
+                layer.setShouldRasterize_(true);
+              } catch (_) { /* Keep live grains on unsupported bridges. */ }
+            }
+          });
+        } catch (_) { /* Growth and live rendering still work without a timer. */ }
       }
       if (!deposits.length) log("Drift: no matching icon images, using front layer");
     } catch (_) {
