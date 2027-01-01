@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Pulse 0.1.21 | JinSB source
+// Pulse 0.1.22 | JinSB source
 (() => {
   const V=cls("UIView"), tag=73148102;
   let last=new Map(), active=true, stop, warned=false;
@@ -296,7 +296,12 @@
     // A finite lifetime restores badges even after an unexpected script stop.
     const a=cls("CAKeyframeAnimation").animationWithKeyPath_("opacity");
     a.setValues_([0,0]);a.setDuration_(15);
-    layer.addAnimation_forKey_(a,maskKey);
+    // Keep the badge invisible even during competing opacity transitions.
+    const h=cls("CAKeyframeAnimation").animationWithKeyPath_("hidden");
+    h.setValues_([true,true]);h.setDuration_(15);
+    const group=cls("CAAnimationGroup").animation();
+    group.setAnimations_([a,h]);group.setDuration_(15);
+    layer.addAnimation_forKey_(group,maskKey);
     masked.set(key,{layer,time:now});
   }
   // Newly attached and recycled badges can appear while full scans are suspended.
@@ -317,7 +322,7 @@
   function badgeReady(b,orig){
     orig();
     if(!active || !hideIncoming) return;
-    try{if(!b.window()) return;
+    try{if(!b.window() && dockOnly) return;
       if(shouldHide(b)) maskBadge(b,null,Date.now());
       else if(masked.size){
         const layer=b.layer(),key=String(layer.hash());
@@ -326,7 +331,7 @@
     catch(e){log("Pulse incoming badge: "+String(e));}
   }
   if(typeof hook==="function" && cls("SBIconBadgeView")){
-    for(const selector of ["didMoveToWindow","layoutSubviews"]){
+    for(const selector of ["didMoveToWindow","didMoveToSuperview","layoutSubviews"]){
       try{hook("SBIconBadgeView",selector,badgeReady);}
       catch(e){log("Pulse badge callback unavailable: "+selector);}
     }
@@ -389,8 +394,13 @@
     // Avoid competing with page animations during touch tracking.
     try{
       const loop=cls("NSRunLoop");
-      if(loop && loop.currentRunLoop().currentMode()==="UITrackingRunLoopMode") return;
-    }catch(_){}
+      if(loop && loop.currentRunLoop().currentMode()==="UITrackingRunLoopMode"){
+        if(hideIncoming && cls("SBIconBadgeView")){
+          for(const b of views("SBIconBadgeView")) badgeReady(b,()=>{});
+        }
+        return;
+      }
+    }catch(_){return;}
     try{scan();}catch(e){active=false;clear();log("Pulse paused: "+String(e));}
   }
   function start(){
