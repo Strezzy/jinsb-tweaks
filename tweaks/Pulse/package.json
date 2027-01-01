@@ -1,7 +1,7 @@
 {
   "id": "io.github.strezzy.pulse",
   "name": "Pulse (ALPHA)",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "author": "Strezzy",
   "section": "Animations",
   "description": "ALPHA - untested on device. App color presets with a cool white fallback for other apps and optional repeated hops.",

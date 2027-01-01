@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Pulse 0.1.4 | experimental JinSB source
+// Pulse 0.1.5 | experimental JinSB source
 (() => {
   const V=cls("UIView"), tag=73148102;
   let last=new Map(), active=true, stop, warned=false;
@@ -48,13 +48,25 @@
     const match=colors.find(entry=>entry[0].test(id));
     const rgb=match?match[1]:[.88,.93,1];
     halo.setBackgroundColor_(cls("UIColor").colorWithRed_green_blue_alpha_(rgb[0],rgb[1],rgb[2],1));
-    const a=cls("CAKeyframeAnimation").animationWithKeyPath_("opacity");
     const intensity=Math.max(.05,Math.min(.65,Number(pref("strength")||32)/100));
-    halo.setAlpha_(intensity);
-    a.setValues_([intensity*.58,intensity,intensity*.58]);
-    a.setDuration_(3.2);
-    a.setRepeatCount_(1e8);
-    halo.layer().addAnimation_forKey_(a,"pulse.breathe");
+    const times=[0,.06,.14,.23,.32,.40,.46,.52,.60,.69,.78,.86,.92,1];
+    const envelope=[0,.045,.21,.50,.79,.955,1,.955,.79,.50,.21,.045,0,0];
+    function pulseTrack(path,values){
+      const track=cls("CAKeyframeAnimation").animationWithKeyPath_(path);
+      track.setValues_(values);
+      track.setKeyTimes_(times);
+      track.setDuration_(3.2);
+      return track;
+    }
+    const group=cls("CAAnimationGroup").animation();
+    group.setAnimations_([
+      pulseTrack("opacity",envelope.map(x=>x*intensity)),
+      pulseTrack("transform.scale",envelope.map(x=>.84+.16*x))
+    ]);
+    group.setDuration_(3.2);
+    group.setRepeatCount_(1e8);
+    halo.setAlpha_(0);
+    halo.layer().addAnimation_forKey_(group,"pulse.breathe");
     whenGone(halo,"removeFromSuperview",0);
     v.insertSubview_atIndex_(halo,0);
   }
