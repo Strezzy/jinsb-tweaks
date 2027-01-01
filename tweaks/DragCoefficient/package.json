@@ -1,0 +1,33 @@
+{
+  "id": "io.github.strezzy.dragcoefficient",
+  "name": "Drag Coefficient",
+  "version": "0.1.0",
+  "author": "Strezzy",
+  "section": "Animations",
+  "description": "Adjust app opening and closing with one duration slider. Experimental for jinsb 2.4.0. Based on Kolbicz's concept and the Fluidity port.",
+  "prefs": [
+    {
+      "key": "durationPercent",
+      "kind": "slider",
+      "title": "Duration (%)",
+      "min": 5,
+      "max": 200,
+      "step": 5,
+      "default": 100
+    },
+    {
+      "kind": "note",
+      "title": "Lower is faster. Try 75% first. 50% targets twice the speed, 100% restores the original timing, and 200% targets half speed."
+    },
+    {
+      "key": "syncHome",
+      "kind": "switch",
+      "title": "Match Home Screen and wallpaper",
+      "default": true
+    },
+    {
+      "kind": "note",
+      "title": "Affects supported app transitions only. Use one animation timing tweak at a time. Switch off before updating or removing."
+    }
+  ]
+}
