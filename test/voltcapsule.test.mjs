@@ -193,8 +193,10 @@ const json = feed.packages.find(p=>p.id==='io.github.strezzy.voltcapsule');
 assert.ok(json,'Expected Volt Capsule in repo.json');
 const js = json.script;
 const defaults = Object.fromEntries(json.prefs.filter(p=>p.key).map(p=>[p.key,p.default]));
+// Exercise the original solid layout in the pre-existing lifecycle fixtures.
+const solid = {...defaults,design:'Duo Filled',color:'Cosmic Orange'};
 const boot = (prefs={}, model, prep=()=>{}) => {
-  const m=mock({model,prefs:{...defaults,...prefs}});
+  const m=mock({model,prefs:{...solid,...prefs}});
   prep(m);
   m.run(js);
   return m;
@@ -302,17 +304,93 @@ test('battery, power and signal changes update existing elements',()=>{
   assert.equal(label.isHidden(),false);
   assert.equal(panel(m),u);
 });
-test('all 54 display combinations mount one capsule and clean up',()=>{
-  const choices=k=>json.prefs.find(p=>p.key===k).options;
-  const m=boot();
-  for (const theme of choices('theme')) for (const meter of choices('meter')) for (const percent of [true,false]) {
-    m.setPrefs({theme,meter,percent});
-    assert.equal(panel(m).window(),m.win);
-    assert.equal(displayed(m).some(t=>t==='76'||t==='76%'),percent);
+const choices=k=>json.prefs.find(p=>p.key===k).options;
+const hex=rgba=>rgba.slice(0,3).map(n=>Math.round(n*255).toString(16).padStart(2,'0')).join('').toUpperCase();
+const meterColor=root=>hex(root.layer().layers?.[1].strokeColor() ?? root.subviews()[0].backgroundColor().values);
+test('only Theme and Color are choices, defaulting to the original transparent Duo',()=>{
+  assert.deepEqual(json.prefs.filter(p=>p.kind==='choice').map(p=>p.title),['Theme','Color']);
+  assert.deepEqual(choices('design'),['Duo','Duo Filled','Porcelain','Tinted Fill','Underline']);
+  assert.deepEqual(choices('color'),['Original','Cosmic Orange','Glacier','Aura','Orchid','Sakura','Lemon','Ink']);
+  assert.equal(defaults.design,'Duo');
+  assert.equal(defaults.color,'Original');
+  assert.ok(!('meter' in defaults || 'theme' in defaults));
+  for(const prefs of [defaults,{}, {...defaults,theme:'Aurora',meter:'Underline'}, {design:'?',color:'constructor'}]){
+    const m=mock({prefs:{...prefs}});
+    m.run(js);
+    assert.equal(panel(m).backgroundColor(),undefined);
+    assert.equal(meterColor(panel(m)),'34C759');
+    assert.deepEqual(displayed(m),['76%']);
+    assert.equal(origin(m),320);
+    m.toggle(false);
+  }
+});
+test('all 80 theme, color and number combinations render the selected style and clean up',()=>{
+  const m=boot(defaults);
+  for (const design of choices('design')) {
+    const accents=new Set();
+    for (const color of choices('color')) for (const percent of [true,false]) {
+      m.setPrefs({design,color,percent});
+      const root=panel(m);
+      assert.equal(root.window(),m.win);
+      assert.deepEqual(displayed(m),percent?[design==='Duo'?'76%':'76']:[]);
+      assert.deepEqual(hidden(m),[true,true,true]);
+      accents.add(meterColor(root));
+      if(design==='Duo') {
+        assert.equal(root.backgroundColor(),undefined);
+        assert.equal(root.layer().layers[1].fillColor(),null);
+      } else {
+        const [meter,second]=root.subviews();
+        assert.equal(root.backgroundColor().values[3],1);
+        assert.equal(meter.backgroundColor().values[3],design==='Tinted Fill'?0.29:1);
+        assert.equal(meter.frame()[3],design==='Underline'?1.65:22);
+        assert.equal(second.name==='UIView',design==='Duo Filled'||design==='Porcelain');
+        if(design==='Porcelain') assert.equal(hex(second.backgroundColor().values),'FAFAF8');
+      }
+    }
+    assert.equal(accents.size,choices('color').length,design);
+  }
+  m.toggle(false);
+  m.tick(1000);
+  assert.equal(m.walk().filter(v=>v.name==='UILabel').length,0);
+  assert.deepEqual(hidden(m),[false,false,false]);
+  assert.equal(m.timers.size,0);
+});
+test('Duo Filled reproduces the classic solid Cosmic Orange capsule',()=>{
+  const m=boot({design:'Duo Filled',color:'Cosmic Orange'});
+  const root=panel(m),[meter,body,value]=root.subviews();
+  assert.equal(hex(root.backgroundColor().values),'494957');
+  assert.deepEqual(body.frame(),[1.5,1.5,59,19]);
+  assert.equal(hex(body.backgroundColor().values),'201512');
+  assert.equal(hex(value.textColor().values),'FFF7EF');
+  assert.equal(hex(meter.backgroundColor().values),'FF873C');
+  assert.equal(hex(root.subviews().at(-1).backgroundColor().values),'FFC080');
+  assert.equal(meter.frame()[2],62*76/100);
+  assert.deepEqual(displayed(m),['76']);
+});
+test('Glacier stays selected through theme changes, power changes and a restart',()=>{
+  const m=boot(defaults);
+  m.setPrefs({color:'Glacier'});
+  for(const design of [...choices('design'),'Duo']) {
+    m.setPrefs({design});
+    const root=panel(m), shade=design==='Porcelain'?'0076AA':'62DBFF';
+    assert.equal(meterColor(root),shade);
+    m.state.charging=1; event(m); m.tick(100); // Allow a coalesced status update.
+    assert.notEqual(meterColor(root),shade);
+    m.setPrefs({colors:false});
+    assert.equal(meterColor(panel(m)),shade);
+    m.state.charging=0; event(m); m.tick(100);
+    m.setPrefs({colors:true});
+    assert.equal(meterColor(panel(m)),shade);
     assert.deepEqual(hidden(m),[true,true,true]);
   }
   m.toggle(false);
-  assert.equal(m.walk().filter(v=>v.name==='UILabel').length,0);
+  m.toggle(true);
+  assert.equal(meterColor(panel(m)),'62DBFF');
+  assert.equal(panel(m).backgroundColor(),undefined);
+  m.bar.foregroundColor=()=>m.api.cls('UIColor').blackColor();
+  event(m);
+  assert.equal(meterColor(panel(m)),'0076AA');
+  assert.equal(panel(m).backgroundColor(),undefined);
 });
 test('never unhides a prehidden view or suppresses an unrelated battery',()=>{
   const m=boot({},undefined,x=>x.wifi.setHidden_(true));
@@ -668,7 +746,7 @@ test('items attached while hidden get a capsule immediately when first revealed'
 });
 // Extra power tests
 function powerFixture({screen=true, locked=false, alwaysOn=false, missingDataHook=false}={}) {
-  const m=mock({prefs:{...defaults}});
+  const m=mock({prefs:{...solid}});
   const p={screen,locked,alwaysOn,starts:0,reads:0};
   function service(name, extra) {
     const K=m.api.cls(name);
@@ -804,7 +882,7 @@ test('missing status-data callback uses one fallback only while unlocked and awa
   assert.equal(m.timers.size,0);
 });
 test('Duo has a transparent interrupted outline with a left-to-right meter and four centered dots',()=>{
-  const m=boot({theme:'Duo'}), root=panel(m);
+  const m=boot(defaults), root=panel(m);
   const [track,meter,inner,outer]=root.layer().layers;
   assert.equal(root.backgroundColor(),undefined);
   assert.equal(track.fillColor(),null);
@@ -826,7 +904,7 @@ test('Duo has a transparent interrupted outline with a left-to-right meter and f
   assert.equal(panel(m),root);
 });
 test('Duo uses status tint, red at 20%, green during charging, and handles zero and full',()=>{
-  const m=boot({theme:'Duo'});
+  const m=boot(defaults);
   const root=panel(m), [track,meter]=root.layer().layers;
   m.bar.foregroundColor=()=>m.api.cls('UIColor').blackColor();
   m.state.charge=.20; event(m);
@@ -841,12 +919,12 @@ test('Duo uses status tint, red at 20%, green during charging, and handles zero 
   assert.deepEqual(displayed(m),['100%']);
   m.setPrefs({percent:false});
   assert.deepEqual(displayed(m),[]);
-  m.setPrefs({theme:'Ink',percent:true});
+  m.setPrefs({design:'Duo Filled',color:'Ink',percent:true});
   assert.deepEqual(displayed(m),['100']);
   assert.equal(root.window(),null);
 });
 test('Duo changes Wi-Fi levels without creating new paths and reuses one radio label',()=>{
-  const m=boot({theme:'Duo'}), root=panel(m), [, ,a,b]=root.layer().layers;
+  const m=boot(defaults), root=panel(m), [, ,a,b]=root.layer().layers;
   m.state.wifi=1; event(m);
   assert.ok(a.opacity()<1 && b.opacity()<1);
   m.state.wifi=2; event(m);
@@ -863,7 +941,7 @@ test('Duo changes Wi-Fi levels without creating new paths and reuses one radio l
   assert.ok(!name.isHidden());
 });
 test('a quiet period does not break the first pull-down frame',()=>{
-  const m=boot({theme:'Duo'},undefined,onMobile);
+  const m=boot(defaults,undefined,onMobile);
   m.tick(5*60_000);
   const x=pullDown(m,false);
   assert.ok(x.root() && x.battery.isHidden() && x.label.isHidden());
@@ -872,7 +950,7 @@ test('a quiet period does not break the first pull-down frame',()=>{
   assert.ok(!panel(m).isHidden());
 });
 test('unchanged measurements do not scan the bar or submit another transaction',()=>{
-  const m=boot({theme:'Duo'});
+  const m=boot(defaults);
   const transactions=m.transactions.length, visits=m.stats.descriptions;
   m.writes.length=0;
   for(let i=0;i<20;i++){m.tick(100); event(m);}
@@ -903,14 +981,14 @@ test('wake callback missed by the system recovers with the next status event',()
   assert.ok(!m.battery.isHidden());
 });
 test('Duo retains a usable battery when shape layers are unavailable',()=>{
-  const m=boot({theme:'Duo'},undefined,m=>{m.api.cls('CAShapeLayer').layer=undefined;});
+  const m=boot(defaults,undefined,m=>{m.api.cls('CAShapeLayer').layer=undefined;});
   assert.ok(panel(m).window() && m.battery.isHidden());
   assert.deepEqual(displayed(m),['76']);
   m.toggle(false);
   assert.ok(!m.battery.isHidden());
 });
 test('transparent Duo finds signal variants without masking its parent, clock or nearby icons',()=>{
-  const m=mock({prefs:{...defaults,theme:'Duo'}});
+  const m=mock({prefs:{...defaults,design:'Duo'}});
   m.cell.name='STUIStatusBarDualCellularView';
   m.wifi.name='_UIStatusBarWiFiView';
   const other=['STUIStatusBarImageView','STUIStatusBarCellularWarningView',
@@ -932,7 +1010,7 @@ test('transparent Duo finds signal variants without masking its parent, clock or
   for (const v of stock(m)) assert.ok(!v.isHidden() && !v.layer().isHidden());
 });
 test('status items identify separate battery percentage, charging and generic network images',()=>{
-  const m=mock({prefs:{...defaults,theme:'Duo'}});
+  const m=mock({prefs:{...defaults,design:'Duo'}});
   const leaf=(x,w)=>m.make('STUIStatusBarImageView',[x,2,w,16],m.group);
   const charge=leaf(79,9), percent=leaf(33,22), carrier=leaf(5,23), warning=leaf(25,18), unrelated=leaf(23,14);
   const service=(name,parts)=>Object.assign(m.make('STUIStatusBar'+name+'Item'),parts);
@@ -952,7 +1030,7 @@ test('status items identify separate battery percentage, charging and generic ne
   assert.ok(selected.every(v=>!v.isHidden() && !v.layer().isHidden()));
 });
 test('Duo continues hiding native signals when UIKit resets visibility after layout',()=>{
-  const m=boot({theme:'Duo'});
+  const m=boot(defaults);
   m.tick(500);
   for (const v of [m.cell,m.wifi,m.battery]) {
     v.setHidden_(false); v.layer().setHidden_(false);
@@ -963,7 +1041,7 @@ test('Duo continues hiding native signals when UIKit resets visibility after lay
   assert.equal(panel(m).backgroundColor(),undefined);
 });
 test('Duo verifies late Wi-Fi replacement without an additional layout callback or polling',()=>{
-  const m=boot({theme:'Duo'});
+  const m=boot(defaults);
   m.tick(35);
   const old=m.wifi;
   old.removeFromSuperview();
@@ -978,7 +1056,7 @@ test('Duo verifies late Wi-Fi replacement without an additional layout callback 
   assert.ok(!next.isHidden() && !next.layer().isHidden());
 });
 test('Duo rechecks sibling groups inserted during a coalesced layout',()=>{
-  const m=boot({theme:'Duo'});
+  const m=boot(defaults);
   m.tick(500);
   event(m);
   const sibling=m.make(m.group.name,m.group.frame(),m.foreground);
@@ -992,7 +1070,7 @@ test('Duo rechecks sibling groups inserted during a coalesced layout',()=>{
   assert.ok([...stock(m),...copies].every(v=>!v.isHidden() && !v.layer().isHidden()));
 });
 test('zero-size signal frames during a transition keep their original hidden ownership',()=>{
-  const m=boot({theme:'Duo'});
+  const m=boot(defaults);
   m.tick(300);
   const frames=[m.wifi.frame(),m.cell.frame()];
   for (const v of [m.wifi,m.cell]) v.setFrame_([0,0,0,0]);
@@ -1004,7 +1082,7 @@ test('zero-size signal frames during a transition keep their original hidden own
   assert.deepEqual(hidden(m),[false,false,false]);
 });
 test('Duo uses a reversible layer hide when a native view ignores setHidden',()=>{
-  const m=boot({theme:'Duo'},undefined,x=>{
+  const m=boot(defaults,undefined,x=>{
     x.cell.setHidden_=()=>{};
     x.cell.setAlpha_(.62);
     x.wifi.setHidden_(true);
@@ -1018,7 +1096,7 @@ test('Duo uses a reversible layer hide when a native view ignores setHidden',()=
   assert.ok(m.wifi.isHidden());
 });
 test('a failed native hide falls back to stock rather than stacking displays',()=>{
-  const m=boot({theme:'Duo'},undefined,x=>{
+  const m=boot(defaults,undefined,x=>{
     x.wifi.setHidden_=()=>{};
     x.wifi.layer().setHidden_=()=>{};
   });
@@ -1026,7 +1104,7 @@ test('a failed native hide falls back to stock rather than stacking displays',()
   assert.ok(stock(m).every(v=>!v.isHidden() && !v.layer().isHidden()));
 });
 test('Duo uses the foreground ahead of large unrelated subtrees and handles a renamed battery subclass',()=>{
-  const m=mock({prefs:{...defaults,theme:'Duo'}});
+  const m=mock({prefs:{...defaults,design:'Duo'}});
   const clutter=m.make('UIView',m.bar.bounds(),m.bar);
   for(let i=0;i<250;i++)m.make('UIView',[0,0,1,1],clutter);
   m.bar.addSubview_(m.foreground);
@@ -1038,7 +1116,7 @@ test('Duo uses the foreground ahead of large unrelated subtrees and handles a re
   assert.deepEqual(hidden(m),[true,true,true]);
 });
 test('reparenting an entire signal group transfers the hidden views to the new status bar',()=>{
-  const m=boot({theme:'Duo'});
+  const m=boot(defaults);
   const bar=m.make('STUIStatusBar',m.bar.frame(),m.win);
   const fg=m.make(m.foreground.name,m.foreground.frame(),bar);
   bar.foregroundView=()=>fg;bar.currentData=m.bar.currentData;
@@ -1053,7 +1131,7 @@ test('reparenting an entire signal group transfers the hidden views to the new s
 });
 test('Duo mount checks do no UI work while dark and resume on wake',()=>{
   const {p,m}=powerFixture();
-  m.setPrefs({theme:'Duo'});
+  m.setPrefs({design:'Duo'});
   p.display(false);
   const visits=m.stats.descriptions, reads=p.reads;
   m.tick(60_000);
