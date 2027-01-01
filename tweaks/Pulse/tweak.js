@@ -1,10 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Pulse 0.1.13 | JinSB source
+// Pulse 0.1.14 | JinSB source
 (() => {
   const V=cls("UIView"), tag=73148102;
   let last=new Map(), active=true, stop, warned=false;
   const enabled=k=>pref(k)==null || !!pref(k);
+  const wraps=new Map();
+  function dropWrap(v){
+    const key=String(v.hash()), bundle=wraps.get(key);
+    if(bundle){bundle.host.removeFromSuperview();wraps.delete(key);}
+  }
   function remove(v){
+    dropWrap(v);
     const halo=v.viewWithTag_(tag);
     if(halo) halo.removeFromSuperview();
 
@@ -147,9 +153,9 @@
     ring.layer().addAnimation_forKey_(flash,"pulse.red");
   }
   function chaos(v,image,b,h,factor){
-    // Coil, stretch diagonally, orbit once, hit the floor and recoil.
+    // Pull, wring, release, pop open and recoil.
     const times=[0,.06,.12,.19,.25,.31,.37,.43,.49,.55,.61,.67,.72,.8,.88,.94,1];
-    const rise=h*(.45+.55*factor), turn=2*Math.PI;
+    const rise=h*(.45+.55*factor);
     function track(path,a){
       const k=cls("CAKeyframeAnimation").animationWithKeyPath_(path);
       k.setValues_(a);k.setKeyTimes_(times);k.setDuration_(1.04);return k;
@@ -159,17 +165,58 @@
       group.setAnimations_(tracks);group.setDuration_(1.04);
       view.layer().addAnimation_forKey_(group,key);
     }
-    const x=[0,-.02,-.04,.05,.17,.19,.09,-.06,-.15,-.1,.015,.055,0,-.075,.035,-.012,0];
-    const y=[0,.06,.01,-.245,-.38,-.27,-.16,-.16,-.26,-.36,-.32,-.14,.095,-.11,.03,-.012,0];
-    const sy=[1,.82,1.05,1.64,1.32,.94,.76,.7,.78,.89,1.14,1.25,.62,1.25,.9,1.04,1];
-    const sx=[1,1.13,.9,.48,.59,.78,.82,.88,.85,.8,.76,.8,1.26,.82,1.08,.96,1];
-    const angle=[0,-.08,.16,.52,.98,1.69,2.52,3.42,4.44,5.4,6.04,6.45,turn,turn-.39,turn+.17,turn-.055,turn];
+    const x=[0,0,.01,.03,.02,0,-.02,0,.01,0,0,0,0,-.02,.01,0,0];
+    const sy=[1,.9,1.23,1.51,1.62,1.55,1.48,1.46,1.25,.76,1.13,1.16,.68,1.17,.92,1.03,1];
+    // Plant bottom edge during pull. Release bottom into an upward snap.
+    const y=[0,.05,-.115,-.255,-.31,-.335,-.34,-.34,-.43,-.57,-.46,-.21,.15,-.09,.04,-.015,0];
+    const sx=[1,1.08,.91,.76,.66,.6,.56,.56,.8,1.38,.91,.84,1.24,.86,1.08,.97,1];
+    const angle=[0,0,.04,.08,.05,0,-.05,-.05,.04,-.08,.06,0,0,-.1,.05,-.02,0];
     const motion=[
       track("transform.translation.x",x.map(n=>h*n)),
-      track("transform.translation.y",y.map(n=>n<0?rise*n:h*n)),
+      track("transform.translation.y",y.map((n,i)=>n*h+(i>=4 && i<=11 ? (rise-h)*n : 0))),
       track("transform.scale.x",sx),track("transform.scale.y",sy),track("transform.rotation.z",angle)
     ];
-    play(image,"pulse.rubber",motion);
+    let wrapped=false;
+    try{
+      if(image.respondsToSelector_("snapshotViewAfterScreenUpdates:") && image!==v &&
+         !(b && b.isDescendantOfView_(image))){
+        const key=String(v.hash()), rect=image.convertRect_toView_(image.bounds(),v);
+        let bundle=wraps.get(key);
+        if(bundle && bundle.h!==h){dropWrap(v);bundle=null;}
+        if(!bundle){
+          const host=V.new(), rows=[], step=h/16;
+          host.setFrame_(rect);host.setAlpha_(0);host.setUserInteractionEnabled_(false);
+          host.setAccessibilityElementsHidden_(true);
+          for(let i=0;i<16;i++){
+            const copy=image.snapshotViewAfterScreenUpdates_(false);
+            if(!copy) throw Error("Icon snapshot unavailable");
+            const row=V.new();
+            row.setFrame_([0,i*step,rect[2],step+.35]);row.setClipsToBounds_(true);
+            copy.setFrame_([0,-i*step,rect[2],h]);
+            row.addSubview_(copy);host.addSubview_(row);rows.push(row);
+          }
+          whenGone(host,"removeFromSuperview",0);
+          v.insertSubview_atIndex_(host,enabled("glow") && v.viewWithTag_(tag)?1:0);
+          bundle={host,rows,h};wraps.set(key,bundle);
+        }
+        bundle.host.setFrame_(rect);
+        bundle.rows.forEach((row,i)=>{
+          const u=i/15, clamp=n=>Math.max(0,Math.min(1,n));
+          // Each ribbon turns about its vertical axis. Release travels upward.
+          const phase=times.map(t=>clamp((t-.06-.19*u)/.12)*clamp((.54-.12*u-t)/.05));
+          const theta=phase.map(q=>q*(u-.5)*5.8);
+          play(row,"pulse.wring",[
+            track("transform.rotation.y",theta),
+            track("transform.translation.x",theta.map(a=>h*.105*Math.sin(a)))
+          ]);
+        });
+        const show=[0,1,1,1,1,1,1,1,1,1,0,0,0,0,0,0,0];
+        play(bundle.host,"pulse.wrap",motion.concat(track("opacity",show)));
+        play(image,"pulse.rubber",motion.concat(track("opacity",show.map(n=>1-n))));
+        wrapped=true;
+      }
+    }catch(e){dropWrap(v);log("Pulse twist fallback: "+String(e));}
+    if(!wrapped) play(image,"pulse.rubber",motion);
     const c=enabled("glow") && v.viewWithTag_(tag);
     if(c){
       play(c,"pulse.follow",motion.concat(track("opacity",[1,1,1,1,1,1,1,1,1,1,1,.9,0,0,.78,1,1])));
@@ -188,8 +235,8 @@
     }
     if(!b || b.isDescendantOfView_(image)) return;
     play(b,"pulse.badge",[
-      track("transform.translation.x",[0,0,.06,.085,.03,-.075,-.22,-.33,-.35,-.27,-.14,-.02,.02,-.04,.015,0,0].map(n=>n*h)),
-      track("transform.translation.y",[0,-.045,-.34,-.62,-.67,-.53,-.32,-.17,-.105,-.12,-.15,-.1,.08,-.17,.035,-.02,0].map(n=>n*rise)),
+      track("transform.translation.x",[0,0,.06,.085,.03,-.09,-.15,-.16,-.1,.08,.01,-.02,.02,-.04,.015,0,0].map(n=>n*h)),
+      track("transform.translation.y",[0,-.045,-.34,-.62,-.67,-.61,-.58,-.57,-.56,-.48,-.51,-.25,.08,-.17,.035,-.02,0].map(n=>n*rise)),
       track("transform.scale.y",[1,.84,1.25,1.13,.85,1.05,1,1,1,1,1,1.14,.68,1.2,.92,1.05,1])
     ]);
     ripple(b,track,1.04);
