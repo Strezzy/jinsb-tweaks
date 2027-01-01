@@ -1,7 +1,7 @@
 {
   "id": "io.github.strezzy.pulse",
   "name": "Pulse",
-  "version": "0.1.20",
+  "version": "0.1.21",
   "author": "Strezzy",
   "section": "Animations",
   "description": "Pulsing app-colored glows and adjustable Rubber, Tug or Cartoon Chaos bounces for notification badges.",
@@ -32,6 +32,12 @@
     {
       "key": "removeBadges",
       "title": "Remove Badges",
+      "kind": "switch",
+      "default": false
+    },
+    {
+      "key": "removeDockBadges",
+      "title": "Remove Dock Badges",
       "kind": "switch",
       "default": false
     },

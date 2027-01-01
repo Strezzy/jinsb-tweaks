@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Pulse 0.1.20 | JinSB source
+// Pulse 0.1.21 | JinSB source
 (() => {
   const V=cls("UIView"), tag=73148102;
   let last=new Map(), active=true, stop, warned=false;
@@ -300,11 +300,29 @@
     masked.set(key,{layer,time:now});
   }
   // Newly attached and recycled badges can appear while full scans are suspended.
-  let hideIncoming=false;
+  let hideIncoming=false, dockOnly=false, dockClasses=[];
+  function shouldHide(b){
+    if(!hideIncoming || !dockOnly) return hideIncoming;
+    try{
+      let a=b.superview();
+      for(let i=0;a && i<14;i++,a=a.superview()){
+        for(const c of dockClasses){
+          const hit=a.isKindOfClass_(c);
+          if(hit===true || hit===1) return true;
+        }
+      }
+    }catch(_){}
+    return false;
+  }
   function badgeReady(b,orig){
     orig();
     if(!active || !hideIncoming) return;
-    try{if(b.window()) maskBadge(b,null,Date.now());}
+    try{if(!b.window()) return;
+      if(shouldHide(b)) maskBadge(b,null,Date.now());
+      else if(masked.size){
+        const layer=b.layer(),key=String(layer.hash());
+        if(masked.has(key)){layer.removeAnimationForKey_(maskKey);masked.delete(key);}
+      }}
     catch(e){log("Pulse incoming badge: "+String(e));}
   }
   if(typeof hook==="function" && cls("SBIconBadgeView")){
@@ -316,17 +334,17 @@
   function scan(){
     if(!active) return;
     const next=new Map(), owners=new Map(), badges=new Map(), iconClass=cls("SBIconView");
-    const hide=!!pref("removeBadges"), seen=hide?new Set():null, now=Date.now();
+    const hide=hideIncoming, seen=hide?new Set():null, now=Date.now();
     let badgeViews=false;
     if(cls("SBIconBadgeView")){
       for(const b of views("SBIconBadgeView")){
-        if(hide) maskBadge(b,seen,now);
+        const conceal=shouldHide(b);if(conceal) maskBadge(b,seen,now);
         let a=b, visible=!!b.window();
         for(let i=0;a && i<7;i++,a=a.superview()){
           if(a.isHidden() || a.alpha()<.01) visible=false;
           if(a.isKindOfClass_(iconClass)){
             badgeViews=true;
-            if(visible){const k=String(a.hash()); owners.set(k,a); badges.set(k,b);}
+            if(visible){const k=String(a.hash()); owners.set(k,a); if(!conceal) badges.set(k,b);}
             break;
           }
         }
@@ -353,7 +371,7 @@
       next.set(key,{v,id,n,until,run,time:bounce?now:(same?old.time:0)});
       if(run && enabled("glow")) glow(v,id);
       else if(!run && same && old.run) remove(v);
-      if(enabled("bounce") && bounce) hop(v,hide?null:badges.get(key));
+      if(enabled("bounce") && bounce) hop(v,badges.get(key));
     }
     for(const [k,r] of last) if(!next.has(k) && r.n) remove(r.v);
     last=next;
@@ -377,7 +395,14 @@
   }
   function start(){
     clear();
-    if(active){hideIncoming=!!pref("removeBadges");stop=every(1.5,tick);tick();}
+    if(active){
+      dockOnly=!pref("removeBadges") && !!pref("removeDockBadges");
+      hideIncoming=dockOnly || !!pref("removeBadges");
+      dockClasses=[];
+      if(dockOnly) for(const name of ["SBDockIconListView","SBDockView","SBFloatingDockView","SBFloatingDockIconListView"]){
+        try{const c=cls(name);if(c) dockClasses.push(c);}catch(_){}
+      }
+      stop=every(1.5,tick);tick();}
   }
   onSwitch(value=>{active=!!value;start();});
   onPrefs(start);
