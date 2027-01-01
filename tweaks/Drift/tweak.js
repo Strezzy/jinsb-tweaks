@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Drift 0.1.0 · Strezzy
+// Drift 0.1.2 · Strezzy
 (() => {
   const rnd = Math.random, V = cls("UIView"), C = cls("UIColor");
   const styles = {
@@ -95,23 +95,68 @@
     // Icon-local landing loops stay attached during paging. No global hit testing.
     try {
       const fade = clamp("fade",1,10,4);
-      const candidates = views("SBIconImageView");
-      for (const icon of candidates) {
-        if (deposits.length >= Math.min(16,Math.ceil(n/2))) break;
-        if (!icon.window() || !icon.isDescendantOfView_(root)) continue;
-        const b = icon.bounds(), width = b[2];
-        if (width < 30 || width > 110 || b[3] < 30) continue;
-        const strip = mount(icon,[0,0,width,16],false);
+      // Dock views can live outside the folder hierarchy. Reserve space for them.
+      const docks = [];
+      for (const name of ["SBDockIconListView","SBDockView","SBFloatingDockView","SBFloatingDockIconListView"]) {
+        try { for (const dock of views(name)) if (dock.window()) docks.push(dock); }
+        catch (_) { /* Optional on different OS builds. */ }
+      }
+      const dockIcons = [], pageIcons = [];
+      const limit = Math.min(16,Math.ceil(n/2));
+      for (const icon of views("SBIconImageView")) {
+        if (!icon.window()) continue;
+        const inDock = docks.some(d => icon.isDescendantOfView_(d));
+        if (inDock && pref("dock") === false) continue;
+        const list = inDock ? dockIcons : pageIcons;
+        if (list.length >= (inDock ? 6 : limit)) continue;
+        if (!inDock && !icon.isDescendantOfView_(root)) continue;
+        const width = icon.bounds()[2];
+        if (width >= 30 && width <= 110) list.push({icon,width});
+      }
+      // Use one wrapper type only so nested views never double the snow.
+      const widgets = [];
+      if (pref("widgets") !== false) {
+        for (const name of ["SBHWidgetWrapperView","SBHWidgetView","SBWidgetIconView"]) {
+          try {
+            for (const icon of views(name)) {
+              if (!icon.window() || !icon.isDescendantOfView_(root)) continue;
+              const b = icon.bounds(), width = b[2];
+              if (width < 115 || width > w || b[3] < 90) continue;
+              widgets.push({icon,width,widget:true});
+              if (widgets.length === 3) break;
+            }
+          } catch (_) { /* Unsupported widget view. */ }
+          if (widgets.length) break;
+        }
+      }
+      let budget = 64;
+      for (const {icon,width,widget} of widgets.concat(dockIcons,pageIcons.slice(0,limit))) {
+        if (budget <= 0) break;
+        // Allow the visible crest to straddle the edge when the parent permits.
+        const strip = mount(icon,[0,-8,width,20],false);
         deposits.push(strip);
-        const center = width*(0.3+0.4*rnd()), offset = rnd();
-        for (let k=0;k<4;k++) {
-          const d = kind === "Snow" ? 3+rnd()*3 : Math.min(10,base);
-          const v = particle(strip,d,kind !== "Snow");
-          const x = center + (k-1.5)*4, y = 3 + rnd()*3;
-          const period = 2*fade, phase = (offset+1-k*0.065)%1;
-          const stop = point(x,y);
-          animate(v,"position",[point(x-3,-d),stop,stop,stop,stop,stop,stop,stop,stop],period,phase);
-          animate(v,"opacity",[0,1,1,1,0.85,0.55,0.25,0,0],period,phase);
+        const amount = Math.min(budget,widget ? Math.min(9,Math.ceil(width/32)) : 2+Math.floor(4*rnd()));
+        budget -= amount;
+        for (let k=0;k<amount;k++) {
+          const snow = kind === "Snow";
+          const d = snow ? 2.6+3.1*rnd() : Math.min(10,base)*(0.67+0.33*rnd());
+          const v = particle(strip,d,!snow);
+          const period = fade*(1.55+0.85*rnd());
+          const phase = rnd(), path = [], alpha = [];
+          const lane = (k+rnd())/amount;
+          // Each independently phased loop visits three different parts of the rim.
+          for (let pass=0;pass<3;pass++) {
+            const margin = widget ? Math.min(0.14,22/width) : 0.12;
+            const u = margin+(1-2*margin)*((lane+pass*0.33+0.19*rnd())%1);
+            const x = width*u, edge = widget ? 0 : Math.max(0,Math.abs(u-0.5)-0.26);
+            const y = 8+width*edge*edge*2.5+d*(0.04+0.32*rnd());
+            const rest = point(x,y);
+            const peak = 0.68+0.32*rnd();
+            path.push(point(x+(rnd()-0.5)*8,-d),rest,rest,rest,rest,rest,rest);
+            alpha.push(0,peak,peak,peak*(0.65+0.35*rnd()),peak*0.39,0,0);
+          }
+          animate(v,"position",path,period*3,phase);
+          animate(v,"opacity",alpha,period*3,phase);
         }
       }
       if (!deposits.length) log("Drift: no matching icon images, using front layer");

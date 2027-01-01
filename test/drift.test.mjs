@@ -28,3 +28,27 @@ function check(pkg) {
   return cases;
 }
 console.log(check(pkg)+' simulated modes passed');
+
+function surfaces(pkg) {
+  for (const dock of [true,false]) for (const widgets of [true,false]) {
+    const prefs={effect:'Snow',plane:'Collect on icons',dock,widgets};
+    const strips=[], paths=[];
+    let off;
+    const mock=(type='')=>new Proxy({}, {get(_,k){
+      if(k==='bounds')return ()=>type==='root'?[0,0,390,844]:type==='widget'?[0,0,320,145]:[0,0,60,60];
+      if(k==='isDescendantOfView_')return parent=>type==='dockIcon'?parent===bar:parent===root;
+      if(k==='addSubview_' && type) return ()=>strips.push(type);
+      if(k==='valueWithCGPoint_')return xy=>xy;
+      if(k==='setValues_')return a=>{if(a.length===21 && Array.isArray(a[0]))paths.push(a)};
+      return ()=>mock();
+    }});
+    const root=mock('root'),bar=mock('bar');
+    const views=name=>({SBRootFolderView:[root],SBDockView:[bar],SBIconImageView:[mock('page'),mock('dockIcon')],SBHWidgetView:[mock('widget')]}[name]||[]);
+    const env={cls:()=>mock(),views,pref:k=>prefs[k],onSwitch:f=>off=f,whenGone(){},every(){},onPrefs(){},log:m=>{throw Error(m)}};
+    Function(...Object.keys(env),pkg.script)(...Object.values(env));
+    if(strips.includes('widget')!==widgets || strips.includes('dockIcon')!==dock || !strips.includes('page')) throw Error('surface selection');
+    if(!paths.length || paths.some(a=>a[1][0]===a[8][0] || a[1][1]<8 || a[1][1]>14)) throw Error('rim paths');
+    off(false);
+  }
+}
+surfaces(pkg);
