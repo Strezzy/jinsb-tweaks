@@ -909,3 +909,160 @@ test('Duo retains a usable battery when shape layers are unavailable',()=>{
   m.toggle(false);
   assert.ok(!m.battery.isHidden());
 });
+test('transparent Duo finds signal variants without masking its parent, clock or nearby icons',()=>{
+  const m=mock({prefs:{...defaults,theme:'Duo'}});
+  m.cell.name='STUIStatusBarDualCellularView';
+  m.wifi.name='_UIStatusBarWiFiView';
+  const other=['STUIStatusBarImageView','STUIStatusBarCellularWarningView',
+    'STUIStatusBarCellularServiceView','STUIStatusBarCellularSOSView',
+    'STUIStatusBarPrivacyView'].map(name=>m.make(name,[21,1,20,15],m.group));
+  const clock=m.make('STUIStatusBarStringView',[26,22,52,17],m.foreground);
+  clock.setText_('9:45');
+  m.run(js);
+  assert.deepEqual(hidden(m),[true,true,true]);
+  const u=panel(m);
+  assert.equal(u.backgroundColor(),undefined);
+  assert.equal(u.layer().layers[0].fillColor(),null);
+  assert.equal(u.layer().layers[1].fillColor(),null);
+  for (const v of [u,m.group,m.foreground,m.bar,clock,...other]) {
+    assert.ok(!v.isHidden() && !v.layer().isHidden());
+    assert.equal(v.alpha(),1);
+  }
+  m.toggle(false);
+  for (const v of stock(m)) assert.ok(!v.isHidden() && !v.layer().isHidden());
+});
+test('status items identify separate battery percentage, charging and generic network images',()=>{
+  const m=mock({prefs:{...defaults,theme:'Duo'}});
+  const leaf=(x,w)=>m.make('STUIStatusBarImageView',[x,2,w,16],m.group);
+  const charge=leaf(79,9), percent=leaf(33,22), carrier=leaf(5,23), warning=leaf(25,18), unrelated=leaf(23,14);
+  const service=(name,parts)=>Object.assign(m.make('STUIStatusBar'+name+'Item'),parts);
+  m.cell.name=m.wifi.name='STUIStatusBarImageView';
+  const items={
+    power:service('Battery',{batteryView:()=>m.battery,chargingView:()=>charge,percentView:()=>percent}),
+    mobile:service('Cellular',{signalView:()=>m.cell,serviceNameView:()=>carrier,warningView:()=>warning}),
+    wifi:service('Wifi',{networkIconView:()=>m.wifi})
+  };
+  m.bar.items=()=>items;
+  m.run(js);
+  const selected=[...stock(m),charge,percent];
+  assert.ok(selected.every(v=>v.isHidden()));
+  assert.ok([carrier,warning,unrelated].every(v=>!v.isHidden()));
+  assert.equal(panel(m).backgroundColor(),undefined);
+  m.toggle(false);
+  assert.ok(selected.every(v=>!v.isHidden() && !v.layer().isHidden()));
+});
+test('Duo continues hiding native signals when UIKit resets visibility after layout',()=>{
+  const m=boot({theme:'Duo'});
+  m.tick(500);
+  for (const v of [m.cell,m.wifi,m.battery]) {
+    v.setHidden_(false); v.layer().setHidden_(false);
+    if (m.hooks.has(v.name+'.setHidden:')) m.fire(v.name,'setHidden:',v,false);
+    assert.ok(v.isHidden(),v.name+' was shown again');
+  }
+  assert.equal(m.timers.size,0);
+  assert.equal(panel(m).backgroundColor(),undefined);
+});
+test('Duo verifies late Wi-Fi replacement without an additional layout callback or polling',()=>{
+  const m=boot({theme:'Duo'});
+  m.tick(35);
+  const old=m.wifi;
+  old.removeFromSuperview();
+  const next=m.make(old.name,old.frame(),m.group);
+  m.tick(200);
+  assert.ok(next.isHidden() && !old.isHidden());
+  const count=m.stats.timers;
+  m.tick(3600000);
+  assert.equal(m.stats.timers,count);
+  assert.equal(m.timers.size,0);
+  m.toggle(false);
+  assert.ok(!next.isHidden() && !next.layer().isHidden());
+});
+test('Duo rechecks sibling groups inserted during a coalesced layout',()=>{
+  const m=boot({theme:'Duo'});
+  m.tick(500);
+  event(m);
+  const sibling=m.make(m.group.name,m.group.frame(),m.foreground);
+  const copies=stock(m).map(v=>m.make(v.name,v.frame(),sibling));
+  copies[0].chargePercent=m.battery.chargePercent;
+  layout(m); m.tick(180);
+  assert.ok(copies.every(v=>v.isHidden()));
+  assert.ok(stock(m).every(v=>v.isHidden()));
+  assert.equal(panel(m).backgroundColor(),undefined);
+  m.toggle(false);
+  assert.ok([...stock(m),...copies].every(v=>!v.isHidden() && !v.layer().isHidden()));
+});
+test('zero-size signal frames during a transition keep their original hidden ownership',()=>{
+  const m=boot({theme:'Duo'});
+  m.tick(300);
+  const frames=[m.wifi.frame(),m.cell.frame()];
+  for (const v of [m.wifi,m.cell]) v.setFrame_([0,0,0,0]);
+  event(m);
+  assert.ok(m.wifi.isHidden() && m.cell.isHidden());
+  [m.wifi,m.cell].forEach((v,i)=>v.setFrame_(frames[i]));
+  assert.deepEqual(hidden(m),[true,true,true]);
+  m.toggle(false);
+  assert.deepEqual(hidden(m),[false,false,false]);
+});
+test('Duo uses a reversible layer hide when a native view ignores setHidden',()=>{
+  const m=boot({theme:'Duo'},undefined,x=>{
+    x.cell.setHidden_=()=>{};
+    x.cell.setAlpha_(.62);
+    x.wifi.setHidden_(true);
+  });
+  assert.ok(!m.cell.isHidden() && m.cell.layer().isHidden());
+  assert.equal(m.cell.alpha(),.62);
+  assert.equal(panel(m).backgroundColor(),undefined);
+  m.toggle(false);
+  assert.ok(!m.cell.layer().isHidden() && !m.cell.isHidden());
+  assert.equal(m.cell.alpha(),.62);
+  assert.ok(m.wifi.isHidden());
+});
+test('a failed native hide falls back to stock rather than stacking displays',()=>{
+  const m=boot({theme:'Duo'},undefined,x=>{
+    x.wifi.setHidden_=()=>{};
+    x.wifi.layer().setHidden_=()=>{};
+  });
+  assert.equal(panels(m).length,0);
+  assert.ok(stock(m).every(v=>!v.isHidden() && !v.layer().isHidden()));
+});
+test('Duo uses the foreground ahead of large unrelated subtrees and handles a renamed battery subclass',()=>{
+  const m=mock({prefs:{...defaults,theme:'Duo'}});
+  const clutter=m.make('UIView',m.bar.bounds(),m.bar);
+  for(let i=0;i<250;i++)m.make('UIView',[0,0,1,1],clutter);
+  m.bar.addSubview_(m.foreground);
+  m.battery.name='UICompactChargeGlyph';
+  const kind=m.battery.isKindOfClass_.bind(m.battery);
+  m.battery.isKindOfClass_=name=>name==='_UIBatteryView'||kind(name);
+  m.run(js);
+  assert.ok(panel(m).window() && !clutter.isHidden());
+  assert.deepEqual(hidden(m),[true,true,true]);
+});
+test('reparenting an entire signal group transfers the hidden views to the new status bar',()=>{
+  const m=boot({theme:'Duo'});
+  const bar=m.make('STUIStatusBar',m.bar.frame(),m.win);
+  const fg=m.make(m.foreground.name,m.foreground.frame(),bar);
+  bar.foregroundView=()=>fg;bar.currentData=m.bar.currentData;
+  fg.addSubview_(m.group);
+  m.fire('_UIBatteryView','didMoveToWindow',m.battery);
+  m.bar.removeFromSuperview();
+  m.fire('STUIStatusBar','didMoveToWindow',m.bar);
+  assert.deepEqual(hidden(m),[true,true,true]);
+  assert.ok(panel(m).isDescendantOfView_(bar));
+  m.toggle(false);
+  assert.ok(stock(m).every(v=>!v.isHidden() && !v.layer().isHidden()));
+});
+test('Duo mount checks do no UI work while dark and resume on wake',()=>{
+  const {p,m}=powerFixture();
+  m.setPrefs({theme:'Duo'});
+  p.display(false);
+  const visits=m.stats.descriptions, reads=p.reads;
+  m.tick(60_000);
+  assert.equal(m.stats.descriptions,visits);
+  assert.equal(p.reads,reads);
+  assert.equal(p.repeats(),0);
+  m.cell.setHidden_(false);m.cell.layer().setHidden_(false);
+  p.display(true);m.tick(250);
+  assert.ok(m.cell.isHidden() && m.cell.layer().isHidden());
+  assert.equal(panel(m).backgroundColor(),undefined);
+  assert.equal(m.timers.size,0);
+});
