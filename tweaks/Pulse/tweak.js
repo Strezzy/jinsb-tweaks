@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Pulse 0.1.10 | JinSB source
+// Pulse 0.1.11 | JinSB source
 (() => {
   const V=cls("UIView"), tag=73148102;
   let last=new Map(), active=true, stop, warned=false;
@@ -77,15 +77,16 @@
     v.insertSubview_atIndex_(carrier,0);
   }
   let ringImage;
-  // Badge leads for 62 ms. Both arrive at 223 ms, then rock to rest.
-  const tugTimes=[0,.062,.112,.167,.223,.273,.329,.366,.409,.456,.49,.535,.584,.635,.68,.72];
-  const pull=[0,0,.035,.115,.18,.17,.118,.067,.01,0,.012,.026,.014,0,0,0];
-  const tilt=[0,0,-.115,-.085,0,.042,.039,.024,0,-.055,-.028,.028,.018,-.012,.005,0];
+  // Badge leads for 82 ms. Both arrive at 265 ms, then rock to rest.
+  const rubberTimes=[0,.062,.112,.167,.223,.273,.329,.366,.409,.456,.49,.535,.584,.635,.68,.72];
+  const tugTimes=[0,.082,.145,.202,.265,.307,.354,.395,.432,.472,.505,.55,.593,.64,.684,.72];
+  const pull=[0,0,.012,.093,.215,.209,.17,.101,.015,0,.012,.026,.014,0,0,0];
+  const tilt=[0,0,-.18,-.125,0,.054,.039,.024,0,-.055,-.028,.028,.018,-.012,.005,0];
   function badgeHop(b,h,factor,tug){
     // Follow the top edge, trail the descent, then settle independently.
-    const times=tugTimes;
-    const lift=tug ? [0,.078,.15,.18,.18,.17,.118,.067,.01,0,.012,.026,.014,0,0,0] : [0,0,.09,.155,.18,.179,.145,.091,.029,0,.025,.057,.025,0,.009,0];
-    const offset=tug ? [0,0,-.015,-.008,0,.014,.011,.008,.015,.043,.005,.002,.006,.003,0,0] : [0,.06,-.04,-.021,0,-.012,-.018,-.032,.033,.055,0,-.018,0,.014,0,0];
+    const times=tug ? tugTimes : rubberTimes;
+    const lift=tug ? [0,.04,.075,.14,.215,.209,.17,.101,.015,0,.012,.026,.014,0,0,0] : [0,0,.09,.155,.18,.179,.145,.091,.029,0,.025,.057,.025,0,.009,0];
+    const offset=tug ? [0,-.065,-.154,-.109,0,.014,.011,.008,.015,.043,.005,.002,.006,.003,0,0] : [0,.06,-.04,-.021,0,-.012,-.018,-.032,.033,.055,0,-.018,0,.014,0,0];
     const squash=tug ? [1,1.1,1.05,1,.9,1.04,1,1,1,.89,.98,1.04,1,.98,1,1] : [1,.98,.90,.96,1,1.02,1.04,1.05,1.04,.88,.96,1.04,1,.97,1.01,1];
     function part(path,values){
       const a=cls("CAKeyframeAnimation").animationWithKeyPath_(path);
@@ -139,7 +140,7 @@
         const tug=pref("style")==="Tug";
         const duration=tug ? .72 : .62;
         const times=tug ? tugTimes.map(t=>t/duration) : [0,.10,.18,.27,.36,.44,.53,.59,.66,.72,.79,.86,.93,1];
-        const stretch=tug ? [1,1,1.045,1.055,1,1.015,1.035,1.02,.98,.93,.985,1.02,1,.99,1,1] : [1,.92,1.12,1.05,1,1.03,1.10,1,.84,.96,1.05,1,.97,1];
+        const stretch=tug ? [1,1,1.112,1.095,1,1.015,1.035,1.02,.98,.93,.985,1.02,1,.99,1,1] : [1,.92,1.12,1.05,1,1.03,1.10,1,.84,.96,1.05,1,.97,1];
         const lift=tug ? pull : [0,0,.09,.155,.18,.164,.10,0,0,.012,.045,.025,0,0];
         function track(path,values){
           const a=cls("CAKeyframeAnimation").animationWithKeyPath_(path);
