@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Pulse 0.1.14 | JinSB source
+// Pulse 0.1.15 | JinSB source
 (() => {
   const V=cls("UIView"), tag=73148102;
   let last=new Map(), active=true, stop, warned=false;
   const enabled=k=>pref(k)==null || !!pref(k);
+  let foldImage;
   const wraps=new Map();
   function dropWrap(v){
     const key=String(v.hash()), bundle=wraps.get(key);
@@ -166,61 +167,51 @@
       view.layer().addAnimation_forKey_(group,key);
     }
     const x=[0,0,.01,.03,.02,0,-.02,0,.01,0,0,0,0,-.02,.01,0,0];
-    const sy=[1,.9,1.23,1.51,1.62,1.55,1.48,1.46,1.25,.76,1.13,1.16,.68,1.17,.92,1.03,1];
+    const sy=[1,.9,1.23,1.42,1.49,1.43,1.36,1.35,1.25,.76,1.13,1.16,.68,1.17,.92,1.03,1];
     // Plant bottom edge during pull. Release bottom into an upward snap.
-    const y=[0,.05,-.115,-.255,-.31,-.335,-.34,-.34,-.43,-.57,-.46,-.21,.15,-.09,.04,-.015,0];
-    const sx=[1,1.08,.91,.76,.66,.6,.56,.56,.8,1.38,.91,.84,1.24,.86,1.08,.97,1];
-    const angle=[0,0,.04,.08,.05,0,-.05,-.05,.04,-.08,.06,0,0,-.1,.05,-.02,0];
+    const y=[0,.05,-.115,-.21,-.245,-.29,-.32,-.32,-.42,-.54,-.46,-.21,.15,-.09,.04,-.015,0];
+    const sx=[1,1.08,.91,.78,.67,.61,.58,.58,.89,1.38,.91,.84,1.24,.86,1.08,.97,1];
+    const angle=[0,0,.07,.16,.1,-.04,-.16,-.16,.12,-.12,.06,0,0,-.1,.05,-.02,0];
     const motion=[
       track("transform.translation.x",x.map(n=>h*n)),
       track("transform.translation.y",y.map((n,i)=>n*h+(i>=4 && i<=11 ? (rise-h)*n : 0))),
-      track("transform.scale.x",sx),track("transform.scale.y",sy),track("transform.rotation.z",angle)
+      track("transform.scale.x",sx),track("transform.scale.y",sy),track("transform.rotation.z",angle),
+      track("transform.rotation.y",[0,0,.24,.61,.38,-.21,-.77,-.77,.42,-.18,.12,0,0,0,0,0,0])
     ];
-    let wrapped=false;
-    try{
-      if(image.respondsToSelector_("snapshotViewAfterScreenUpdates:") && image!==v &&
-         !(b && b.isDescendantOfView_(image))){
-        const key=String(v.hash()), rect=image.convertRect_toView_(image.bounds(),v);
-        let bundle=wraps.get(key);
-        if(bundle && bundle.h!==h){dropWrap(v);bundle=null;}
-        if(!bundle){
-          const host=V.new(), rows=[], step=h/16;
-          host.setFrame_(rect);host.setAlpha_(0);host.setUserInteractionEnabled_(false);
-          host.setAccessibilityElementsHidden_(true);
-          for(let i=0;i<16;i++){
-            const copy=image.snapshotViewAfterScreenUpdates_(false);
-            if(!copy) throw Error("Icon snapshot unavailable");
-            const row=V.new();
-            row.setFrame_([0,i*step,rect[2],step+.35]);row.setClipsToBounds_(true);
-            copy.setFrame_([0,-i*step,rect[2],h]);
-            row.addSubview_(copy);host.addSubview_(row);rows.push(row);
-          }
-          whenGone(host,"removeFromSuperview",0);
-          v.insertSubview_atIndex_(host,enabled("glow") && v.viewWithTag_(tag)?1:0);
-          bundle={host,rows,h};wraps.set(key,bundle);
+    play(image,"pulse.rubber",motion);
+    // One continuous light/shadow field rides on the live icon.
+    if(image!==v) try{
+      const key=String(v.hash());
+      let bundle=wraps.get(key);
+      if(bundle && (bundle.h!==h || bundle.id!==String(image.hash()))){dropWrap(v);bundle=null;}
+      if(!bundle){
+        if(!foldImage){
+          const data=cls("NSData").alloc().initWithBase64EncodedString_options_("iVBORw0KGgoAAAANSUhEUgAAAGAAAAEgCAQAAADhvr5rAAAGhElEQVR4nO2ar3PjTAxAhYqCgoKCgoyCgoKKioqKioqCgooOFfX/9jd2HXt/SLuyE1/vm3mz4GbagnujlSxpn7RP0dkMZ9tu2127a/ftvj20h7bpz7E9tqf+nLPT/bT7ffd3h3bf7tptu2mfWpEn2chWdrKXRo5ykrM8y4u8ypu8y4dc5CpX+ZRP+ZOd7qdXuciHfMi7vMmrvMiznOUkR2nkIHvZSQIwQWxViBLCefhNGeKgQlwMiBvCxURQAPI4zIEIY/EDMWBEEI0BkWP8IFxNBBXAisNSiDEW0sVigjgmEOGF+gwAJoQcwgSI46BfpmOC8NwfDeKQQGwCiFMA8Z5ATOdqXKW2O78FsQ0guli8qheqjCDzEWoZ8TweX32KIfKsuAYAMUIHIU8DwvoQ5fqkQ4QY1wThB0K66lCPg3WZ5kCcHwRxiRBk0yPMicPvQfyAXCIE2cpmgJgTh78PEWNcxqIqO9n2EE+rQpxnQuiJHUN89KfvJ7ZBHDyXyQuhl9hHQEyn7ydSiHlx8ECkGJXuSfnYTRAxhjRjX3fPZZoL4ehjs7Yjh+gwxqZoglh6mezvxLzeKYbQGsAQYmiJbs3pksu0BsTUAFrzxA2i7yduzemaEJ4LdUogagW2g+j/ySF2vwphZYSW1kNLFEMYGXE3hC+1T86M+IHo71EIcfprEGFWpBj1y3TLiKElehs67DUhtCJrx+LkvExDPb1haBB5Wnsh8i92PStOCYI+mk5xGL9oOoRdYJdAeFM7PaVxKOks/lWIo7Ei2MjYVUz93W9AWFlRj0MEcMkw/i2IEGGAkGziiceFFCJO7CXVaVl9yq/SEAfJhrZ4dJ4gXh9YYu36pEMcFYThKklxAxDGogYxt+2YW2RvGMcYoetGy0uMawQxLZS0tiOHeFR9CjEiBBmbonixd002YtcFEL554h6Ipm1EWbFqa71PZaXUQTxXWvG1IRoZmyJ9X1+HePFAPPRzF0FI8ugQL7rDNXdp1f3IL4W+8cghmhtAOOn4Hn80iLWLrAXRSDT7/8TB8351i8W0K35bvcjG34kBQpRFUh6HCeGrP/rzz/uqRdaAEGUHY8UhRJhArAegNLXvh1C/2GJO/nYcvjII/UHUVZ8WQQQNoJhPcGldCuPwlR39SfTVV5/ugZBg7o+HtfwBLozD7T/+Ld/mhUpT+34IJSNkbE2t7fC0kQw/cVMcvscTYuipXZmzl0DIUE8Phfdc7TKF+fD9axABQBMMCfnkX79M3xlGyXU4FyC81WmAkLGziCH0pwatMmlxeBSEI60lao1siNxw0DJCg/gqKBv3Q2xEa1GLhsMxmiDy8vqXIcQeFZQdTP0boWVEfKF04yE0gGa9FEltZCumtV6blkIcEwhXbZJs5a2OziOE9l7irU0+iEaFMOMg5tZeWWEUJDKt9StD1HSygy8jxBRo5kPYfVMtsfOPXZ7WxmWSggPk3Q8vh/iTQORdrH2Z5AZQVvuWQbwky4E6hG3FNeXLJIZi6d0Qb51ipd7+pb1TyU7c63GQsa+rIaQvJiUn0YLQU1u7TJYlmsVB1IlTu0r221XtXd2e6so9rCsOEnR2tTiUXhG9YuWSua4ch6g5nWfrlt5zbbEy9XR1CH8ctCHBHYc6RGz9pIqrvSbwx0EZEuZb0/Uia4mV+c7Jmq6tONjDGvY69jr2evUyYa9jr2OvY69jr2OvY69jr2OvY69nGYG9jr3ugsBex17HXsdex17HXvdBYK9jr68Egb2Ove5Kbex17HXs9cIXG3sdex17HXsdex17HXsdex17HXsdex17HXsdex173RMH/3su9jr2OvY69jr2urFWxV7HXsdex17HXsdex16vdU/Y69jr2OvY69jrdQjsdex17HXsdex17HUfBPY69vpKENjr2Ouu1MZex17HXi98sbHXsdex17HXsdex17HXsdex17HXsdex17HXsdex1z1x8L/nYq9jr2OvY69jrxtrVex17HXsdex17HXsdez1WveEvY69jr2OvY69XofAXsdex17HXsdex173QWCvY6+vBIG9jr3uSm3sdex17PXCFxt7HXsdex17HXsdex17HXsdex17HXsdex17HXsde90TB/97LvY69jr2OvY69rqxVsVex17HXsdex17HXsder3VP2OvY69jr2OvY63UI7HXsdex17HXsdex1HwT2Ovb6ShDY69jrrtTGXsdex14vfLH/9/b6f8/FWr4DX3mSAAAAAElFTkSuQmCC",0);
+          foldImage=cls("UIImage").imageWithData_(data);
         }
-        bundle.host.setFrame_(rect);
-        bundle.rows.forEach((row,i)=>{
-          const u=i/15, clamp=n=>Math.max(0,Math.min(1,n));
-          // Each ribbon turns about its vertical axis. Release travels upward.
-          const phase=times.map(t=>clamp((t-.06-.19*u)/.12)*clamp((.54-.12*u-t)/.05));
-          const theta=phase.map(q=>q*(u-.5)*5.8);
-          play(row,"pulse.wring",[
-            track("transform.rotation.y",theta),
-            track("transform.translation.x",theta.map(a=>h*.105*Math.sin(a)))
-          ]);
-        });
-        const show=[0,1,1,1,1,1,1,1,1,1,0,0,0,0,0,0,0];
-        play(bundle.host,"pulse.wrap",motion.concat(track("opacity",show)));
-        play(image,"pulse.rubber",motion.concat(track("opacity",show.map(n=>1-n))));
-        wrapped=true;
+        if(!foldImage) throw Error("Fold texture unavailable");
+        const host=V.new(), strip=cls("UIImageView").alloc().initWithImage_(foldImage);
+        host.setFrame_(image.bounds());host.setClipsToBounds_(true);
+        host.layer().setCornerRadius_(h*.23);
+        host.setAlpha_(0);host.setUserInteractionEnabled_(false);
+        host.setAccessibilityElementsHidden_(true);
+        strip.setFrame_([0,-h,h,h*3]);host.addSubview_(strip);
+        whenGone(host,"removeFromSuperview",0);
+        image.addSubview_(host);
+        bundle={host,strip,h,id:String(image.hash())};wraps.set(key,bundle);
       }
-    }catch(e){dropWrap(v);log("Pulse twist fallback: "+String(e));}
-    if(!wrapped) play(image,"pulse.rubber",motion);
+      // Sweep in from the top, tighten, then reverse upward at release.
+      play(bundle.strip,"pulse.wind",[
+        track("transform.translation.y",[-1.5,-1.5,-1.18,-.78,-.38,-.06,.16,.21,-.42,-1.5,-1.5,-1.5,-1.5,-1.5,-1.5,-1.5,-1.5].map(n=>n*h))
+      ]);
+      play(bundle.host,"pulse.wrap",[
+        track("opacity",[0,0,.38,.72,.93,1,1,1,.78,0,0,0,0,0,0,0,0])
+      ]);
+    }catch(e){dropWrap(v);log("Pulse fold overlay: "+String(e));}
     const c=enabled("glow") && v.viewWithTag_(tag);
     if(c){
       play(c,"pulse.follow",motion.concat(track("opacity",[1,1,1,1,1,1,1,1,1,1,1,.9,0,0,.78,1,1])));
-      // Three feathered echoes form a tapered arc behind the spinning icon.
+      // Three feathered echoes form a tapered arc behind the twisting icon.
       for(let j=1;j<=3;j++){
         const echo=c.viewWithTag_ && c.viewWithTag_(tag+1+j);
         if(!echo) continue;
