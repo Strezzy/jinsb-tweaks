@@ -1,7 +1,7 @@
 {
   "id": "io.github.strezzy.drift",
   "name": "Drift",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "author": "Strezzy",
   "description": "Seasonal Home Screen particles with optional fading icon deposits. Experimental.",
   "section": "Animations",
@@ -31,7 +31,7 @@
       "default": "Behind icons"
     },
     {
-      "title": "Density",
+      "title": "Falling particles",
       "key": "count",
       "kind": "slider",
       "min": 8,
@@ -58,13 +58,28 @@
       "default": 100
     },
     {
+      "key": "collection",
+      "title": "Collection density (%)",
+      "kind": "slider",
+      "min": 0,
+      "max": 100,
+      "step": 5,
+      "default": 70
+    },
+    {
+      "key": "melt",
+      "title": "Melt snow into droplets",
+      "kind": "switch",
+      "default": false
+    },
+    {
       "title": "Fade (seconds)",
       "key": "fade",
       "kind": "slider",
       "min": 1,
-      "max": 10,
+      "max": 20,
       "step": 1,
-      "default": 4
+      "default": 7
     },
     {
       "key": "dock",
@@ -80,7 +95,7 @@
     },
     {
       "kind": "note",
-      "title": "Collect adds simulated landings on supported icons. If unavailable, particles fall in front. Turn off other particle tweaks first."
+      "title": "Collect mode only. Droplets are experimental and apply to snow on icons. Clipping varies by device."
     }
   ]
 }

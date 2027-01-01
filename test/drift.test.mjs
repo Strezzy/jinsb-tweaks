@@ -29,26 +29,35 @@ function check(pkg) {
 }
 console.log(check(pkg)+' simulated modes passed');
 
-function surfaces(pkg) {
+function surfaces(pkg, melt=false, effect='Snow', collection=70) {
   for (const dock of [true,false]) for (const widgets of [true,false]) {
-    const prefs={effect:'Snow',plane:'Collect on icons',dock,widgets};
+    const prefs={effect,plane:'Collect on icons',dock,widgets,melt,collection}; let drops=0;
     const strips=[], paths=[];
     let off;
     const mock=(type='')=>new Proxy({}, {get(_,k){
+      if(k==='clipsToBounds')return ()=>false;
+      if(k==='setKeyTimes_')return a=>{if(a.some((x,i)=>i && x<=a[i-1]) || a.at(-1)!==1) throw Error('times'); drops++};
       if(k==='bounds')return ()=>type==='root'?[0,0,390,844]:type==='widget'?[0,0,320,145]:[0,0,60,60];
       if(k==='isDescendantOfView_')return parent=>type==='dockIcon'?parent===bar:parent===root;
       if(k==='addSubview_' && type) return ()=>strips.push(type);
       if(k==='valueWithCGPoint_')return xy=>xy;
-      if(k==='setValues_')return a=>{if(a.length===21 && Array.isArray(a[0]))paths.push(a)};
+      if(k==='setValues_')return a=>{if(a.length===36 && Array.isArray(a[0]) && a[1][1]===a[2][1] && a[0][1]<0)paths.push(a)};
       return ()=>mock();
     }});
     const root=mock('root'),bar=mock('bar');
     const views=name=>({SBRootFolderView:[root],SBDockView:[bar],SBIconImageView:[mock('page'),mock('dockIcon')],SBHWidgetView:[mock('widget')]}[name]||[]);
     const env={cls:()=>mock(),views,pref:k=>prefs[k],onSwitch:f=>off=f,whenGone(){},every(){},onPrefs(){},log:m=>{throw Error(m)}};
     Function(...Object.keys(env),pkg.script)(...Object.values(env));
+    if(!collection){if(drops || paths.length) throw Error('zero');off(false);continue;}
+    if(drops !== (melt && effect==='Snow' ? (dock?6:3):0)) throw Error('melt toggle');
     if(strips.includes('widget')!==widgets || strips.includes('dockIcon')!==dock || !strips.includes('page')) throw Error('surface selection');
-    if(!paths.length || paths.some(a=>a[1][0]===a[8][0] || a[1][1]<8 || a[1][1]>14)) throw Error('rim paths');
+    if(!paths.length || paths.some(a=>a[1][0]===a[13][0] || a[1][1]<8 || a[1][1]>14)) throw Error('rim paths');
     off(false);
   }
 }
 surfaces(pkg);
+
+surfaces(pkg,true);
+surfaces(pkg,true,'Cherry blossoms');
+surfaces(pkg,true,'Snow',0);
+surfaces(pkg,true,'Snow',100);

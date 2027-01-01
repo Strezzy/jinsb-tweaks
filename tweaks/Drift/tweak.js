@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Drift 0.1.2 · Strezzy
+// Drift 0.1.3 · Strezzy
 (() => {
   const rnd = Math.random, V = cls("UIView"), C = cls("UIColor");
   const styles = {
@@ -34,9 +34,10 @@
     else parent.addSubview_(v);
     return v;
   }
-  function animate(v, key, values, seconds, phase) {
+  function animate(v, key, values, seconds, phase, times) {
     const a = cls("CAKeyframeAnimation").animationWithKeyPath_(key);
     a.setValues_(values);
+    if (times) a.setKeyTimes_(times);
     a.setDuration_(seconds);
     a.setRepeatCount_(1e8);
     a.setTimeOffset_(seconds * phase);
@@ -94,7 +95,25 @@
     if (mode !== "Collect on icons") return;
     // Icon-local landing loops stay attached during paging. No global hit testing.
     try {
-      const fade = clamp("fade",1,10,4);
+      const fade = clamp("fade",1,20,7);
+      const density = clamp("collection",0,100,70);
+      if (!density) return;
+      const melt = kind === "Snow" && !!pref("melt");
+      let streams = 0;
+      // Keep the water layer local to the moving icon wherever clipping permits.
+      function waterLayer(icon,width) {
+        let parent = icon, x = 0, y = 0;
+        for (let i=0; i<4 && parent.clipsToBounds(); i++) {
+          const frame = parent.frame(), next = parent.superview();
+          if (!next || !frame || !isFinite(frame[0]+frame[1])) return null;
+          const bounds = parent.bounds();
+          x += frame[0]-bounds[0]; y += frame[1]-bounds[1];
+          parent = next;
+        }
+        const layer = mount(parent,[x,y-8,width,h+24],false);
+        deposits.push(layer);
+        return layer;
+      }
       // Dock views can live outside the folder hierarchy. Reserve space for them.
       const docks = [];
       for (const name of ["SBDockIconListView","SBDockView","SBFloatingDockView","SBFloatingDockIconListView"]) {
@@ -102,7 +121,7 @@
         catch (_) { /* Optional on different OS builds. */ }
       }
       const dockIcons = [], pageIcons = [];
-      const limit = Math.min(16,Math.ceil(n/2));
+      const limit = 20;
       for (const icon of views("SBIconImageView")) {
         if (!icon.window()) continue;
         const inDock = docks.some(d => icon.isDescendantOfView_(d));
@@ -129,21 +148,27 @@
           if (widgets.length) break;
         }
       }
-      let budget = 64;
-      for (const {icon,width,widget} of widgets.concat(dockIcons,pageIcons.slice(0,limit))) {
+      let budget = 120;
+      const targets = widgets.concat(dockIcons,pageIcons.slice(0,limit));
+      let remaining = targets.length;
+      for (const {icon,width,widget} of targets) {
         if (budget <= 0) break;
         // Allow the visible crest to straddle the edge when the parent permits.
         const strip = mount(icon,[0,-8,width,20],false);
         deposits.push(strip);
-        const amount = Math.min(budget,widget ? Math.min(9,Math.ceil(width/32)) : 2+Math.floor(4*rnd()));
+        const rich = kind === "Snow" || kind === "Cherry blossoms";
+        const wanted = 1+Math.round(density/100*((rich ? 7 : 4)+(widget ? 4 : 0))+rnd()*0.7);
+        const amount = Math.min(Math.ceil(budget/remaining--),wanted);
         budget -= amount;
         for (let k=0;k<amount;k++) {
           const snow = kind === "Snow";
           const d = snow ? 2.6+3.1*rnd() : Math.min(10,base)*(0.67+0.33*rnd());
           const v = particle(strip,d,!snow);
-          const period = fade*(1.55+0.85*rnd());
+          const period = fade*(rich ? 1.9+0.65*rnd() : 1.5+0.55*rnd());
           const phase = rnd(), path = [], alpha = [];
           const lane = (k+rnd())/amount;
+          const drip = melt && !widget && k===0 && streams<14;
+          const water = [], visibility = [], stretch = [];
           // Each independently phased loop visits three different parts of the rim.
           for (let pass=0;pass<3;pass++) {
             const margin = widget ? Math.min(0.14,22/width) : 0.12;
@@ -152,8 +177,49 @@
             const y = 8+width*edge*edge*2.5+d*(0.04+0.32*rnd());
             const rest = point(x,y);
             const peak = 0.68+0.32*rnd();
-            path.push(point(x+(rnd()-0.5)*8,-d),rest,rest,rest,rest,rest,rest);
-            alpha.push(0,peak,peak,peak*(0.65+0.35*rnd()),peak*0.39,0,0);
+            const arrival = point(x+(rnd()-0.5)*8,-d);
+            path.push(arrival,...Array(11).fill(rest));
+            const opacity = rich ? [0,1,1,1,1,1,1,0.98,0.86,0.52,0.18,0] :
+              [0,1,1,1,1,0.86,0.62,0.35,0.1,0,0,0];
+            alpha.push(...opacity.map(a=>a*peak));
+            if (drip) {
+              const bottom = 8+width, dx = (rnd()-0.5)*5;
+              water.push(rest,rest,rest,rest,rest,rest,rest,
+                point(x+dx,y+width*0.28),point(x+dx,bottom-3),
+                point(x+dx,bottom+3),point(x+dx,bottom+h*0.22),point(x+dx,bottom+h));
+              visibility.push(0,0,0,0,0,0,0.86,0.95,1,1,0.88,0);
+              stretch.push(1,1,1,1,1,1,1.1,1.45,1.1,1.8,1.32,1);
+            }
+          }
+          if (drip) {
+            let holder;
+            try {
+              holder = waterLayer(icon,width);
+              if (holder) {
+                const bead = particle(holder,4.4,false);
+                bead.setBackgroundColor_(C.colorWithRed_green_blue_alpha_(0.47,0.84,1,0.94));
+                const glint = V.new();
+                glint.setFrame_([0.7,0.6,1.6,1.6]);
+                glint.setBackgroundColor_(C.whiteColor());
+                glint.layer().setCornerRadius_(0.8);
+                bead.addSubview_(glint);
+                const times = [];
+                for (let i=0;i<3;i++) {
+                  const detachment = (i*12+9)/35;
+                  for (let step=0;step<10;step++) times.push((i*12+step)/35);
+                  const fall = Math.min(2/35,0.85/(period*3));
+                  times.push(detachment+fall*0.46,detachment+fall);
+                }
+                if (times[35] < 1) {
+                  times.push(1); water.push(water[35]); visibility.push(0); stretch.push(1);
+                }
+                animate(bead,"position",water,period*3,phase,times);
+                animate(bead,"opacity",visibility,period*3,phase,times);
+                animate(bead,"transform.scale.y",stretch,period*3,phase,times);
+                for (let i=0;i<3;i++) alpha.splice(i*12+5,7,alpha[i*12+4]*0.7,0,0,0,0,0,0);
+                streams++;
+              }
+            } catch (_) { if (holder) drop(holder); }
           }
           animate(v,"position",path,period*3,phase);
           animate(v,"opacity",alpha,period*3,phase);
