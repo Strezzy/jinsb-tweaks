@@ -4,6 +4,7 @@ import vm from 'node:vm';
 
 export function mock({model = 'iPhone18,1', prefs = {}} = {}) {
   const writes = [], scans = [], logs = [], gone = [], hooks = new Map(), timers = new Map();
+  const stats={descriptions:0, timers:0};
   const state = {charge: 0.76, charging: 0, saver: false, wifi: 3, cell: 4, available: true};
   let serial = 0, now = 100000, change, switched, enabled = true;
   const js = sel => sel.replaceAll(':', '_');
@@ -22,7 +23,7 @@ export function mock({model = 'iPhone18,1', prefs = {}} = {}) {
       this.parent = null;
     }
     hash() { return this.id; }
-    toString() { return '<' + this.name + ': ' + this.id + '>'; }
+    toString() { stats.descriptions++; return '<' + this.name + ': ' + this.id + '>'; }
     description() { return String(this); }
     class() { return cls(this.name); }
     isKindOfClass_(c) {
@@ -36,6 +37,7 @@ export function mock({model = 'iPhone18,1', prefs = {}} = {}) {
     init() { return this; }
     isHidden() { return this.props.hidden; }
     layer() { return this.backing ??= new Node('CALayer'); }
+    addSublayer_(l) { (this.layers??=[]).push(l); }
     superview() { return this.parent; }
     subviews() { return this.children.slice(); }
     window() { return this.name === 'UIWindow' ? this : this.parent?.window() ?? null; }
@@ -74,7 +76,7 @@ export function mock({model = 'iPhone18,1', prefs = {}} = {}) {
   for (const key of ('frame hidden alpha opacity tag cornerRadius masksToBounds clipsToBounds userInteractionEnabled ' +
     'font text textColor textAlignment adjustsFontSizeToFitWidth minimumScaleFactor contentMode image ' +
     'backgroundColor tintColor transform opaque accessibilityLabel accessibilityElementsHidden isAccessibilityElement ' +
-    'autoresizingMask borderWidth borderColor').split(' ')) {
+    'autoresizingMask borderWidth borderColor lineCap lineWidth fillColor strokeColor strokeEnd path').split(' ')) {
     Node.prototype[key] = function() { return this.props[key]; };
     Node.prototype['set' + key[0].toUpperCase() + key.slice(1) + '_'] = function(value) {
       this.write(key, Array.isArray(value) ? Array.from(value) : value);
@@ -106,11 +108,27 @@ export function mock({model = 'iPhone18,1', prefs = {}} = {}) {
 
   const symbol = (name, value) => ({...bridge, name, value, imageWithRenderingMode_() { return this; }});
   const transactions = [];
+  function rgba(...values) {
+    return Object.assign({values},bridge,{CGColor(){return values;},isEqual_(other){
+      return values.every((n,i)=>other?.values?.[i]===n);
+    }});
+  }
+  const labelColor=rgba(1,1,1,1);
   const classes = {
     CATransaction: {begin: () => transactions.push('begin'), commit: () => transactions.push('commit'),
       setDisableActions_: flag => transactions.push(flag)},
-    UIColor: {colorWithRed_green_blue_alpha_: (...rgba) => rgba, clearColor: () => [0,0,0,0],
-      whiteColor: () => [1,1,1,1], blackColor: () => [0,0,0,1]},
+    UIColor: {colorWithRed_green_blue_alpha_: rgba, labelColor:()=>labelColor, clearColor: () => rgba(0,0,0,0),
+      whiteColor: () => labelColor, blackColor: () => rgba(0,0,0,1)},
+    UIBezierPath: {bezierPath:()=>({
+      ...bridge, steps:[],
+      moveToPoint_(v){this.steps.push(['M',...v]);},
+      addLineToPoint_(v){this.steps.push(['L',...v]);},
+      addArcWithCenter_radius_startAngle_endAngle_clockwise_(v,r,start,end,cw){
+        this.steps.push(['A',...v,r,start,end,cw]);
+      },
+      CGPath(){return this.steps.slice();}
+    })},
+    CAShapeLayer:{layer:()=>make('CAShapeLayer')},
     UIFont: {boldSystemFontOfSize_: size => size, systemFontOfSize_: size => size,
       systemFontOfSize_weight_: size => size, monospacedDigitSystemFontOfSize_weight_: size => size},
     UIImage: {systemImageNamed_: symbol, systemImageNamed_variableValue_configuration_: symbol}
@@ -139,6 +157,7 @@ export function mock({model = 'iPhone18,1', prefs = {}} = {}) {
       now = job.at;
       if (job.repeat) job.at += job.ms;
       else timers.delete(id);
+      stats.timers++;
       job.fn();
     }
     now = end;
@@ -152,7 +171,7 @@ export function mock({model = 'iPhone18,1', prefs = {}} = {}) {
     log: (...args) => logs.push(args.join(' ')), whenGone: (...args) => gone.push(args)
   };
   return {
-    win, bar, foreground, group, cell, wifi, battery, state, writes, scans, logs, hooks, timers, gone, transactions,
+    win, bar, foreground, group, cell, wifi, battery, state, writes, scans, logs, hooks, timers, gone, transactions, stats,
     api, make, views, tick, walk: (v = win) => walk(v),
     run(source) { vm.runInNewContext(source, api, {timeout: 1500}); },
     setPrefs(patch) { Object.assign(prefs, patch); if (enabled) change?.(); },
@@ -218,12 +237,12 @@ test('unchanged status and a layout storm do not recreate UI or rescan windows',
   const m=boot(), u=panel(m);
   m.writes.length=0;
   for (let i=0;i<300;i++) layout(m);
-  assert.ok(m.timers.size<=2);
+  assert.ok(m.timers.size<=1);
   m.tick(60_000);
   assert.deepEqual(m.scans,['STUIStatusBar','_UIStatusBar']);
   assert.equal(m.writes.length,0);
   assert.equal(panel(m),u);
-  assert.equal(m.timers.size,1);
+  assert.equal(m.timers.size,0);
 });
 test('temporary data outage keeps the same panel, including a system re-show',()=>{
   const m=boot(), root=panel(m);
@@ -257,7 +276,7 @@ test('invalid startup never hides stock or loops indefinitely',()=>{
   m.tick(3000);
   assert.equal(panels(m).length,0);
   assert.deepEqual(hidden(m),[false,false,false]);
-  assert.equal(m.timers.size,1);
+  assert.equal(m.timers.size,0);
   m.state.available=true;
   event(m);
   assert.ok(panel(m));
@@ -283,13 +302,13 @@ test('battery, power and signal changes update existing elements',()=>{
   assert.equal(label.isHidden(),false);
   assert.equal(panel(m),u);
 });
-test('all 48 display combinations mount one capsule and clean up',()=>{
+test('all 54 display combinations mount one capsule and clean up',()=>{
   const choices=k=>json.prefs.find(p=>p.key===k).options;
   const m=boot();
   for (const theme of choices('theme')) for (const meter of choices('meter')) for (const percent of [true,false]) {
     m.setPrefs({theme,meter,percent});
     assert.equal(panel(m).window(),m.win);
-    assert.equal(displayed(m).includes('76'),percent);
+    assert.equal(displayed(m).some(t=>t==='76'||t==='76%'),percent);
     assert.deepEqual(hidden(m),[true,true,true]);
   }
   m.toggle(false);
@@ -410,17 +429,17 @@ test('unsupported or failed creation never leaves a hidden battery',()=>{
   m.tick(8000);
   assert.equal(panels(m).length,0);
   assert.deepEqual(hidden(m),[false,false,false]);
-  assert.equal(m.timers.size,1);
+  assert.equal(m.timers.size,0);
 });
 test('bursts of data notifications have a bounded trailing refresh',()=>{
   const m=boot();
   m.writes.length=0;
   for(let i=1;i<=100;i++){m.state.charge=i/100;event(m);}
   assert.ok(m.writes.filter(w=>w.key==='text').length<10);
-  assert.ok(m.timers.size<=2);
+  assert.ok(m.timers.size<=1);
   m.tick(200);
   assert.deepEqual(displayed(m),['100']);
-  assert.equal(m.timers.size,1);
+  assert.equal(m.timers.size,0);
 });
 // Extra panel tests
 // A pull-down can introduce a second status bar, with its own data availability.
@@ -504,7 +523,7 @@ test('a panel closed mid-transition cannot remount or affect the original on ret
   m.tick(2000);
   assert.ok(!x.root() && !x.label.isHidden() && !x.battery.isHidden());
   assert.ok(m.bar.viewWithTag_(73812041) && m.battery.isHidden());
-  assert.equal(m.timers.size,1);
+  assert.equal(m.timers.size,0);
 });
 test('Control Center chooses one capsule as compact and expanded bars crossfade',()=>{
   const m=boot({},undefined,onMobile);
@@ -619,7 +638,7 @@ test('overlapping native bars never draw two visible CELL captions, even after a
     assert.equal(captions().length,1);
   }
   m.tick(2000);
-  assert.equal(m.timers.size,1);
+  assert.equal(m.timers.size,0);
   assert.equal(m.scans.length,2);
 });
 test('distinct status bars that do not overlap stay visible',()=>{
@@ -646,4 +665,247 @@ test('items attached while hidden get a capsule immediately when first revealed'
   assert.ok(v.isHidden());
   m.toggle(false);
   assert.ok(!v.isHidden());
+});
+// Extra power tests
+function powerFixture({screen=true, locked=false, alwaysOn=false, missingDataHook=false}={}) {
+  const m=mock({prefs:{...defaults}});
+  const p={screen,locked,alwaysOn,starts:0,reads:0};
+  function service(name, extra) {
+    const K=m.api.cls(name);
+    const instance=Object.assign({},K,extra);
+    K.sharedInstance=()=>instance;
+    return instance;
+  }
+  const lock=service('SBLockScreenManager',{isUILocked:()=>p.locked});
+  const light=service('SBBacklightController',{screenIsOn:()=>p.screen});
+  service('SBCoverSheetPresentationManager',{_isInAlwaysOn:()=>p.alwaysOn});
+  if (missingDataHook) for (const name of ['STUIStatusBar','_UIStatusBar']) {
+    m.api.cls(name).instancesRespondToSelector_=selector=>selector!=='updateWithData:';
+  }
+  const every=m.api.every;
+  m.api.every=(...args)=>{p.starts++; return every(...args);};
+  p.repeats=()=>[...m.timers.values()].filter(t=>t.repeat).length;
+  m.battery.chargePercent=()=>{p.reads++;return m.state.charge;};
+  p.display=(on,aod=false)=>{
+    p.screen=on; p.alwaysOn=aod;
+    m.fire('SBBacklightController','_notifyObserversDidTransitionToBacklightState:source:',light,on?1:0,0);
+  };
+  p.lock=value=>{
+    p.locked=value;
+    m.fire('SBLockScreenManager','_sendUILockStateChangedNotification',lock);
+  };
+  p.data=()=>m.fire('STUIStatusBar','updateWithData:',m.bar,m.bar.currentData());
+  p.layout=()=>m.fire('STUIStatusBar','layoutSubviews',m.bar);
+  p.shows=(value,bar=m.bar)=>{
+    const root=bar.viewWithTag_(73812041);
+    return !!root && !root.isHidden() && m.walk(root).some(v=>!v.isHidden() && v.text()===String(value));
+  };
+  m.run(js);
+  return {m,p};
+}
+test('normal status callbacks need no periodic work, even after a long idle',()=>{
+  const {m,p}=powerFixture();
+  assert.ok(p.shows(76));
+  m.tick(2000);
+  const reads=p.reads, scans=m.scans.length;
+  m.tick(600_000);
+  assert.equal(p.starts,0);
+  assert.equal(p.reads,reads);
+  assert.equal(m.scans.length,scans);
+  m.state.charge=0.37; p.data(); m.tick(200);
+  assert.ok(p.shows(37));
+  assert.equal(p.starts,0);
+});
+test('starting with the display off performs no scans and wakes to a fresh reading',()=>{
+  const {m,p}=powerFixture({screen:false,locked:true});
+  m.tick(60_000);
+  assert.deepEqual(m.scans,[]);
+  assert.equal(p.reads,0);
+  assert.equal(p.starts,0);
+  assert.ok(!m.battery.isHidden());
+  m.state.charge=0.41; p.display(true); m.tick(300);
+  assert.ok(p.shows(41) && m.battery.isHidden());
+  assert.equal(p.starts,0);
+});
+test('turning the display off stops pending retries, data and layout work',()=>{
+  const {m,p}=powerFixture();
+  m.state.available=false; p.data();
+  p.display(false);
+  const reads=p.reads, scans=m.scans.length, writes=m.writes.length;
+  m.state.available=true; m.state.charge=0.54;
+  for(let i=0;i<50;i++){p.data(); p.layout(); m.tick(16);}
+  m.tick(60_000);
+  assert.equal(p.reads,reads);
+  assert.equal(m.scans.length,scans);
+  assert.equal(m.writes.length,writes);
+  assert.equal(m.timers.size,0);
+  p.display(true); m.tick(300);
+  assert.ok(p.shows(54));
+  assert.equal(p.starts,0);
+});
+test('an illuminated Lock Screen receives charge changes through events only',()=>{
+  const {m,p}=powerFixture();
+  p.lock(true); m.tick(300);
+  m.state.charge=0.38; p.data(); m.tick(200);
+  assert.ok(p.shows(38));
+  const reads=p.reads;
+  m.tick(60_000);
+  assert.equal(p.reads,reads);
+  p.lock(false); m.tick(300);
+  assert.ok(p.shows(38));
+  assert.equal(p.starts,0);
+});
+test('Always-On Display suppresses data work until a normal lit lock screen returns',()=>{
+  const {m,p}=powerFixture({locked:true});
+  p.display(true,true);
+  const reads=p.reads;
+  m.state.charge=0.53;
+  p.data(); p.layout(); m.tick(60_000);
+  assert.equal(p.reads,reads);
+  assert.equal(p.starts,0);
+  p.display(true,false); m.tick(300);
+  assert.ok(p.shows(53));
+});
+test('wake discovers a replacement bar attached while the display was dark',()=>{
+  const {m,p}=powerFixture();
+  p.display(false);
+  m.bar.removeFromSuperview();
+  const next=m.make(m.bar.name,m.bar.frame(),m.win);
+  const foreground=m.make(m.foreground.name,m.foreground.frame(),next);
+  const group=m.make(m.group.name,m.group.frame(),foreground);
+  const battery=m.make(m.battery.name,m.battery.frame(),group);
+  m.make(m.cell.name,m.cell.frame(),group);
+  m.make(m.wifi.name,m.wifi.frame(),group);
+  Object.assign(next,{foregroundView:()=>foreground,currentData:m.bar.currentData,currentAggregatedData:m.bar.currentAggregatedData});
+  Object.assign(battery,{chargePercent:()=>0.28,chargingState:()=>0,saverModeActive:()=>false});
+  m.fire('_UIBatteryView','didMoveToWindow',battery);
+  m.fire('STUIStatusBar','layoutSubviews',next);
+  m.tick(400);
+  assert.ok(!next.viewWithTag_(73812041) && !battery.isHidden());
+  p.display(true); m.tick(300);
+  assert.ok(p.shows(28,next) && battery.isHidden());
+  assert.ok(!m.bar.viewWithTag_(73812041));
+  assert.equal(p.starts,0);
+});
+test('missing status-data callback uses one fallback only while unlocked and awake',()=>{
+  const {m,p}=powerFixture({missingDataHook:true});
+  assert.equal(p.repeats(),1);
+  m.state.charge=0.45; m.tick(90_000);
+  assert.ok(p.shows(45));
+  p.lock(true); m.tick(300);
+  assert.equal(p.repeats(),0);
+  p.lock(false); m.tick(300);
+  assert.equal(p.repeats(),1);
+  p.display(false); m.tick(300);
+  assert.equal(p.repeats(),0);
+  p.display(true); m.tick(300);
+  assert.equal(p.repeats(),1);
+  m.toggle(false); m.tick(2000);
+  assert.equal(m.timers.size,0);
+});
+test('Duo has a transparent interrupted outline with a left-to-right meter and four centered dots',()=>{
+  const m=boot({theme:'Duo'}), root=panel(m);
+  const [track,meter,inner,outer]=root.layer().layers;
+  assert.equal(root.backgroundColor(),undefined);
+  assert.equal(track.fillColor(),null);
+  assert.equal(meter.masksToBounds(),true);
+  assert.equal(track.path().length,6);
+  assert.equal(track.path()[0][1],20);
+  assert.equal(track.path().at(-1)[1],42);
+  assert.ok(Math.abs(meter.frame()[2]-62*.76)<1e-8);
+  assert.deepEqual(displayed(m),['76%']);
+  const dots=root.subviews().filter(v=>v.center()[1]>19);
+  assert.equal(dots.length,4);
+  assert.ok(Math.abs(dots.reduce((n,v)=>n+v.center()[0],0)/4-31)<1e-6);
+  assert.ok(inner.opacity()===1 && outer.opacity()===1);
+  const prior=m.stats.descriptions;
+  m.writes.length=0;
+  m.state.charge=.75; event(m);
+  assert.equal(m.stats.descriptions,prior);
+  assert.deepEqual(m.writes.map(w=>w.key),['frame','text']);
+  assert.equal(panel(m),root);
+});
+test('Duo uses status tint, red at 20%, green during charging, and handles zero and full',()=>{
+  const m=boot({theme:'Duo'});
+  const root=panel(m), [track,meter]=root.layer().layers;
+  m.bar.foregroundColor=()=>m.api.cls('UIColor').blackColor();
+  m.state.charge=.20; event(m);
+  assert.deepEqual(track.strokeColor(),[0,0,0,1]);
+  assert.ok(meter.strokeColor()[0]>meter.strokeColor()[1]);
+  m.state.charging=1; m.state.charge=0; event(m);
+  assert.ok(meter.strokeColor()[0]<meter.strokeColor()[1]);
+  assert.equal(meter.frame()[2],0);
+  assert.deepEqual(displayed(m),['0%','ϟ']);
+  m.state.charge=1; m.state.charging=0; event(m);
+  assert.equal(meter.frame()[2],62);
+  assert.deepEqual(displayed(m),['100%']);
+  m.setPrefs({percent:false});
+  assert.deepEqual(displayed(m),[]);
+  m.setPrefs({theme:'Ink',percent:true});
+  assert.deepEqual(displayed(m),['100']);
+  assert.equal(root.window(),null);
+});
+test('Duo changes Wi-Fi levels without creating new paths and reuses one radio label',()=>{
+  const m=boot({theme:'Duo'}), root=panel(m), [, ,a,b]=root.layer().layers;
+  m.state.wifi=1; event(m);
+  assert.ok(a.opacity()<1 && b.opacity()<1);
+  m.state.wifi=2; event(m);
+  assert.ok(a.opacity()===1 && b.opacity()<1);
+  m.state.wifi=-1;
+  const name=m.make('STUIStatusBarStringView',[18,2,28,15],m.group);
+  name.setText_('5G UW'); m.fire(name.name,'didMoveToWindow',name);
+  assert.deepEqual(displayed(m),['76%','5G UW']);
+  assert.ok(a.opacity()===0 && b.opacity()===0 && name.isHidden());
+  m.state.wifi=3; event(m);
+  assert.deepEqual(displayed(m),['76%']);
+  assert.equal(panel(m).layer().layers[2],a);
+  m.toggle(false);
+  assert.ok(!name.isHidden());
+});
+test('a quiet period does not break the first pull-down frame',()=>{
+  const m=boot({theme:'Duo'},undefined,onMobile);
+  m.tick(5*60_000);
+  const x=pullDown(m,false);
+  assert.ok(x.root() && x.battery.isHidden() && x.label.isHidden());
+  assert.ok(m.walk(x.root()).some(v=>v.text()==='76%'));
+  x.close();
+  assert.ok(!panel(m).isHidden());
+});
+test('unchanged measurements do not scan the bar or submit another transaction',()=>{
+  const m=boot({theme:'Duo'});
+  const transactions=m.transactions.length, visits=m.stats.descriptions;
+  m.writes.length=0;
+  for(let i=0;i<20;i++){m.tick(100); event(m);}
+  assert.equal(m.transactions.length,transactions);
+  assert.equal(m.stats.descriptions,visits);
+  assert.equal(m.writes.length,0);
+});
+test('lock screen bursts reach the final reading with bounded reads and no lasting timer',()=>{
+  const {m,p}=powerFixture({locked:true});
+  const initial=p.reads;
+  for(let i=0;i<100;i++) {
+    m.state.charge=i/100; p.data(); m.tick(100);
+  }
+  m.tick(500);
+  assert.ok(p.shows(99));
+  assert.ok(p.reads-initial<=28);
+  assert.equal(m.timers.size,0);
+});
+test('wake callback missed by the system recovers with the next status event',()=>{
+  const {m,p}=powerFixture({locked:true});
+  p.display(false);
+  m.tick(1000);
+  p.screen=true;
+  m.state.charge=.62; p.data();
+  assert.ok(p.shows(62));
+  m.toggle(false);
+  assert.equal(p.repeats(),0);
+  assert.ok(!m.battery.isHidden());
+});
+test('Duo retains a usable battery when shape layers are unavailable',()=>{
+  const m=boot({theme:'Duo'},undefined,m=>{m.api.cls('CAShapeLayer').layer=undefined;});
+  assert.ok(panel(m).window() && m.battery.isHidden());
+  assert.deepEqual(displayed(m),['76']);
+  m.toggle(false);
+  assert.ok(!m.battery.isHidden());
 });
