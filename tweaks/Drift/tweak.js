@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Drift 0.1.7 · Strezzy
+// Drift 0.1.8 · Strezzy
 (() => {
   const rnd = Math.random, V = cls("UIView"), C = cls("UIColor");
   const styles = {
@@ -45,7 +45,7 @@
   }
   const point = (x,y) => cls("NSValue").valueWithCGPoint_([x,y]);
   function build(w,h,mode) {
-    const kind = pref("effect"), style = styles[kind] || styles.Snow;
+    const kind = pref("effect") || "Snow", style = styles[kind] || styles.Snow;
     const [glyph,rgb,base,velocity,spread] = style;
     const n = Math.round(clamp("count",8,48,24));
     const speed = clamp("speed",40,200,100)/100;
@@ -95,10 +95,10 @@
     if (mode !== "Collect on icons") return;
     // Icon-local landing loops stay attached during paging. No global hit testing.
     try {
-      const fade = clamp("fade",1,20,7);
-      const density = clamp("collection",0,100,70);
+      const fade = clamp("fade",1,20,10);
+      const density = clamp("collection",0,100,85);
       if (!density) return;
-      const melt = kind === "Snow" && !!pref("melt");
+      const melt = kind === "Snow" && (pref("melt") == null || !!pref("melt"));
       let streams = 0;
       // Keep the water layer local to the moving icon wherever clipping permits.
       function waterLayer(icon,width) {
@@ -121,7 +121,7 @@
         catch (_) { /* Optional on different OS builds. */ }
       }
       const dockIcons = [], pageIcons = [];
-      const limit = 20;
+      const limit = Math.round(clamp("iconLimit",20,40,20));
       for (const icon of views("SBIconImageView")) {
         if (!icon.window()) continue;
         const inDock = docks.some(d => icon.isDescendantOfView_(d));
@@ -157,7 +157,7 @@
         return r-Math.sqrt(Math.max(0,r*r-dx*dx));
       }
       function powder(strip,width,widget) {
-        const depth = (1.4+4.3*density/100)*clamp("powderDepth",50,125,100)/100*Math.min(1,width/50);
+        const depth = (1.4+4.3*density/100)*clamp("powderDepth",50,125,75)/100*Math.min(1,width/50);
         const radius = shoulder(width,widget);
         // Measure the curve at each grain center. Keep the diameter independent
         // of horizontal spacing so even the last grain is a circle.
@@ -217,7 +217,7 @@
             const margin = widget ? Math.min(0.14,22/width) : 0.12;
             const u = drip ? (pass===1 ? 0.87 : 0.13)+(rnd()-0.5)*0.05 : margin+(1-2*margin)*((lane+pass*0.33+0.19*rnd())%1);
             const x = width*u, edge = widget ? 0 : Math.max(0,Math.abs(u-0.5)-0.26);
-            const y = snow ? Math.max(1.4,8+rim(width,widget,x)-((1.4+4.3*density/100)*clamp("powderDepth",50,125,100)/100)*Math.min(1,width/50)*(0.28+0.24*rnd())*Math.min(1,Math.min(x,width-x)/shoulder(width,widget))) : 8+width*edge*edge*2.5+d*(0.04+0.32*rnd());
+            const y = snow ? Math.max(1.4,8+rim(width,widget,x)-((1.4+4.3*density/100)*clamp("powderDepth",50,125,75)/100)*Math.min(1,width/50)*(0.28+0.24*rnd())*Math.min(1,Math.min(x,width-x)/shoulder(width,widget))) : 8+width*edge*edge*2.5+d*(0.04+0.32*rnd());
             const rest = point(x,y);
             const peak = 0.68+0.32*rnd();
             const arrival = point(x+(rnd()-0.5)*8,-d);
@@ -285,7 +285,7 @@
       if (root === r && signature === size && host && host.superview()) return;
       reset();
       root = r;
-      const mode = pref("plane");
+      const mode = pref("plane") || "Collect on icons";
       host = mount(root,[0,0,w,h],mode === "Behind icons" || !mode);
       build(w,h,mode);
       signature = size;

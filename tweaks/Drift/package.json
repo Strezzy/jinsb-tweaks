@@ -1,7 +1,7 @@
 {
   "id": "io.github.strezzy.drift",
   "name": "Drift",
-  "version": "0.1.7",
+  "version": "0.1.8",
   "author": "Strezzy",
   "description": "Seasonal Home Screen particles with optional fading icon deposits. Experimental.",
   "section": "Animations",
@@ -28,7 +28,7 @@
         "In front",
         "Collect on icons"
       ],
-      "default": "Behind icons"
+      "default": "Collect on icons"
     },
     {
       "title": "Falling particles",
@@ -64,7 +64,7 @@
       "min": 0,
       "max": 100,
       "step": 5,
-      "default": 70
+      "default": 85
     },
     {
       "key": "powderDepth",
@@ -73,7 +73,7 @@
       "min": 50,
       "max": 125,
       "step": 5,
-      "default": 100
+      "default": 75
     },
     {
       "key": "buildSeconds",
@@ -88,7 +88,7 @@
       "key": "melt",
       "title": "Snow Melt",
       "kind": "switch",
-      "default": false
+      "default": true
     },
     {
       "title": "Fade (seconds)",
@@ -97,7 +97,7 @@
       "min": 1,
       "max": 20,
       "step": 1,
-      "default": 7
+      "default": 10
     },
     {
       "key": "dock",
@@ -110,6 +110,15 @@
       "kind": "switch",
       "title": "Collect on widgets",
       "default": true
+    },
+    {
+      "kind": "slider",
+      "key": "iconLimit",
+      "title": "Home Screen icon limit (excludes Dock)",
+      "min": 20,
+      "max": 40,
+      "step": 5,
+      "default": 20
     },
     {
       "kind": "note",

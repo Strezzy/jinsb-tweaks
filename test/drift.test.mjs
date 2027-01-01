@@ -5,7 +5,7 @@ function check(pkg) {
   let cases=0;
   for(const effect of pkg.prefs[0].options) for(const plane of pkg.prefs[1].options) {
     let active=0, toggle, tick, change, pending, back=false;
-    const prefs={effect,plane};
+    const prefs={effect,plane,melt:false};
     const mock=()=>new Proxy({}, {get(_,key){
       if(key==='bounds') return ()=>[0,0,60,60];
       if(key==='insertSubview_atIndex_') return ()=>{back=true};
@@ -67,3 +67,22 @@ surfaces(pkg,true,'Snow',100);
 
 surfaces(pkg,true,'Snow',85);
 surfaces(pkg,false,'Snow',85);
+
+function countPowder(pkg,limit){
+  let grains=0, loose=0, icons=0;
+  const prefs=Object.fromEntries(pkg.prefs.map(x=>[x.key,x.default]));
+  prefs.iconLimit=limit;
+  const mock=(type='')=>new Proxy({}, {get(_,k){
+    if(k==='bounds') return ()=>type==='root'?[0,0,390,844]:[0,0,64,64];
+    if(k==='clipsToBounds') return ()=>false;
+    if(k==='addAnimation_forKey_')return (a,key)=>{if(key==='drift.powder.grow') grains++};
+    if(k==='setValues_')return a=>{if(a.length===36 && typeof a[0]==='number')loose++};
+    if(k==='addSubview_' && type==='icon')return ()=>icons++;
+    return ()=>mock();
+  }});
+  const env={cls:()=>mock(),views:n=>n==='SBRootFolderView'?[mock('root')]:n==='SBIconImageView'?Array.from({length:50},()=>mock('icon')):[],pref:k=>prefs[k],onSwitch(){},every(){},whenGone(){},onPrefs(){},log:m=>{throw Error(m)}};
+  Function(...Object.keys(env),pkg.script)(...Object.values(env));
+  if(grains<26*limit || grains>28*limit || loose!==120)throw Error('budgets '+grains+' '+loose);
+  return grains;
+}
+for(const limit of [20,30,40])console.log(limit,countPowder(pkg,limit));
