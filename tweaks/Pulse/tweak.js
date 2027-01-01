@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Pulse 0.1.9 | JinSB source
+// Pulse 0.1.10 | JinSB source
 (() => {
   const V=cls("UIView"), tag=73148102;
   let last=new Map(), active=true, stop, warned=false;
@@ -7,8 +7,8 @@
   function remove(v){
     const halo=v.viewWithTag_(tag);
     if(halo) halo.removeFromSuperview();
-    v.layer().removeAnimationForKey_("pulse.hop");
-    if(pref("style")!=="Classic" && v.respondsToSelector_("iconImageView")){
+
+    if(v.respondsToSelector_("iconImageView")){
       const image=v.iconImageView();
       if(image) image.layer().removeAnimationForKey_("pulse.rubber");
     }
@@ -77,12 +77,16 @@
     v.insertSubview_atIndex_(carrier,0);
   }
   let ringImage;
-  function badgeHop(b,h,factor){
+  // Badge leads for 62 ms. Both arrive at 223 ms, then rock to rest.
+  const tugTimes=[0,.062,.112,.167,.223,.273,.329,.366,.409,.456,.49,.535,.584,.635,.68,.72];
+  const pull=[0,0,.035,.115,.18,.17,.118,.067,.01,0,.012,.026,.014,0,0,0];
+  const tilt=[0,0,-.115,-.085,0,.042,.039,.024,0,-.055,-.028,.028,.018,-.012,.005,0];
+  function badgeHop(b,h,factor,tug){
     // Follow the top edge, trail the descent, then settle independently.
-    const times=[0,.062,.112,.167,.223,.273,.329,.366,.409,.456,.49,.535,.584,.635,.68,.72];
-    const lift=[0,0,.09,.155,.18,.179,.145,.091,.029,0,.025,.057,.025,0,.009,0];
-    const offset=[0,.06,-.04,-.021,0,-.012,-.018,-.032,.033,.055,0,-.018,0,.014,0,0];
-    const squash=[1,.98,.90,.96,1,1.02,1.04,1.05,1.04,.88,.96,1.04,1,.97,1.01,1];
+    const times=tugTimes;
+    const lift=tug ? [0,.078,.15,.18,.18,.17,.118,.067,.01,0,.012,.026,.014,0,0,0] : [0,0,.09,.155,.18,.179,.145,.091,.029,0,.025,.057,.025,0,.009,0];
+    const offset=tug ? [0,0,-.015,-.008,0,.014,.011,.008,.015,.043,.005,.002,.006,.003,0,0] : [0,.06,-.04,-.021,0,-.012,-.018,-.032,.033,.055,0,-.018,0,.014,0,0];
+    const squash=tug ? [1,1.1,1.05,1,.9,1.04,1,1,1,.89,.98,1.04,1,.98,1,1] : [1,.98,.90,.96,1,1.02,1.04,1.05,1.04,.88,.96,1.04,1,.97,1.01,1];
     function part(path,values){
       const a=cls("CAKeyframeAnimation").animationWithKeyPath_(path);
       a.setValues_(values);
@@ -91,14 +95,16 @@
       return a;
     }
     const g=cls("CAAnimationGroup").animation();
-    g.setAnimations_([
+    const parts=[
       part("transform.translation.y",lift.map((y,i)=>h*(offset[i]-y*factor))),
       part("transform.scale.y",squash),
       part("transform.scale.x",squash.map(y=>1+(1-y)*.55))
-    ]);
+    ];
+    if(tug) parts.push(part("transform.translation.x",tilt.map(r=>h*r*.43)));
+    g.setAnimations_(parts);
     g.setDuration_(.72);
     b.layer().addAnimation_forKey_(g,"pulse.badge");
-    if(!enabled("badgePulse") || !b.bounds) return;
+    if(!b.bounds) return;
     const [x,y,w,d]=b.bounds();
     if(!(d>0 && w>0)) return;
     let ring=b.viewWithTag_(tag+1);
@@ -126,41 +132,41 @@
   }
   function hop(v,badge){
     const factor=Math.min(200,Math.max(50,Number(pref("height"))||100))/100;
-    if(pref("style")!=="Classic" && v.respondsToSelector_("iconImageView")){
+    if(v.respondsToSelector_("iconImageView")){
       const image=v.iconImageView();
       const h=image && image.bounds()[3];
       if(h>=28 && h<=110){
-        const times=[0,.10,.18,.27,.36,.44,.53,.59,.66,.72,.79,.86,.93,1];
-        const stretch=[1,.92,1.12,1.05,1,1.03,1.10,1,.84,.96,1.05,1,.97,1];
-        const lift=[0,0,.09,.155,.18,.164,.10,0,0,.012,.045,.025,0,0];
+        const tug=pref("style")==="Tug";
+        const duration=tug ? .72 : .62;
+        const times=tug ? tugTimes.map(t=>t/duration) : [0,.10,.18,.27,.36,.44,.53,.59,.66,.72,.79,.86,.93,1];
+        const stretch=tug ? [1,1,1.045,1.055,1,1.015,1.035,1.02,.98,.93,.985,1.02,1,.99,1,1] : [1,.92,1.12,1.05,1,1.03,1.10,1,.84,.96,1.05,1,.97,1];
+        const lift=tug ? pull : [0,0,.09,.155,.18,.164,.10,0,0,.012,.045,.025,0,0];
         function track(path,values){
           const a=cls("CAKeyframeAnimation").animationWithKeyPath_(path);
           a.setValues_(values);
           a.setKeyTimes_(times);
-          a.setDuration_(.62);
+          a.setDuration_(duration);
           return a;
         }
         // Keep the bottom edge planted through compression.
         const group=cls("CAAnimationGroup").animation();
-        group.setAnimations_([
+        const tracks=[
           track("transform.scale.y",stretch),
           track("transform.scale.x",stretch.map(y=>1/y)),
           track("transform.translation.y",stretch.map((y,i)=>h*((1-y)/2-lift[i]*factor)))
-        ]);
-        group.setDuration_(.62);
+        ];
+        if(tug) tracks.push(track("transform.rotation.z",tilt));
+        group.setAnimations_(tracks);
+        group.setDuration_(duration);
         image.layer().addAnimation_forKey_(group,"pulse.rubber");
         const carrier=enabled("glow") && v.viewWithTag_(tag);
         if(carrier) carrier.layer().addAnimation_forKey_(group,"pulse.follow");
-        if(badge && enabled("badgeBounce")){
-          try{if(!badge.isDescendantOfView_(image)) badgeHop(badge,h,factor);}catch(e){log("Pulse badge: "+String(e));}
+        if(badge){
+          try{if(!badge.isDescendantOfView_(image)) badgeHop(badge,h,factor,tug);}catch(e){log("Pulse badge: "+String(e));}
         }
         return;
       }
     }
-    const a=cls("CAKeyframeAnimation").animationWithKeyPath_("transform.translation.y");
-    a.setValues_([0,-3,-6,-7,-6,-3,0,-1.4,0].map(y=>y*factor));
-    a.setDuration_(.43);
-    v.layer().addAnimation_forKey_(a,"pulse.hop");
   }
   function scan(){
     if(!active) return;
