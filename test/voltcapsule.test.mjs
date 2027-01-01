@@ -649,6 +649,140 @@ test('small Control Center trailing region and alternate UIKit status bar class'
   m.fire(label.name,'setText:',label,label.text());
   assert.ok(!label.isHidden());
 });
+// Control Center can lay out the radio label before the cellular bars.
+function controlRow(m,{wide=false,late=false,batteryFirst=false}={}) {
+  const cc=m.make('CCUIStatusBar',[0,0,402,130],m.win);
+  const bar=m.make(m.bar.name,wide?[0,0,402,59]:[290,10,100,38],cc);
+  const fg=m.make(m.foreground.name,bar.bounds(),bar);
+  const group=m.make(m.group.name,wide?[276,21,110,20]:[0,8,100,20],fg);
+  const battery=m.make(m.battery.name,[65,5,26,13],group);
+  const label=m.make('STUIStatusBarStringView',batteryFirst?[0,0,0,0]:[26,4,29,15],group);
+  label.setText_('5G UW');
+  const frame=[0,4,19,15];
+  const cell=m.make(m.cell.name,late?[0,0,0,0]:frame,group);
+  Object.assign(bar,{foregroundView:()=>fg,currentData:m.bar.currentData});
+  battery.chargePercent=m.battery.chargePercent;
+  cell.numberOfActiveBars=m.cell.numberOfActiveBars;
+  const update=()=>m.fire(bar.name,'updateWithData:',bar,bar.currentData());
+  const layout=()=>m.fire(bar.name,'layoutSubviews',bar);
+  m.fire(bar.name,'didMoveToWindow',bar);
+  const root=()=>bar.viewWithTag_(73812041);
+  const left=()=>root().convertRect_toView_(root().bounds(),bar)[0];
+  return {cc,bar,group,battery,cell,label,frame,root,left,layout,update};
+}
+test('Control Center keeps the capsule in place when the left signal vanishes for a frame',()=>{
+  for(const wide of [false,true]) for(const design of choices('design')) {
+    const m=boot({...defaults,design},undefined,onMobile), x=controlRow(m,{wide});
+    m.tick(300);
+    const initial=x.left(), root=x.root();
+    assert.equal(initial,wide?302:26);
+    x.cell.setFrame_([0,0,0,0]);
+    m.state.charge=.41;
+    x.update();
+    assert.equal(x.left(),initial,design);
+    assert.equal(x.root(),root);
+    assert.ok(m.walk(root).some(v=>v.text()===(design==='Duo'?'41%':'41')));
+    assert.ok([x.cell,x.battery,x.label].every(v=>v.isHidden()));
+    m.tick(16);
+    x.cell.setFrame_(x.frame);
+    x.layout();
+    m.tick(300);
+    assert.equal(x.left(),initial);
+    assert.equal(m.timers.size,0);
+    m.toggle(false);
+    assert.ok([x.cell,x.battery,x.label].every(v=>!v.isHidden()));
+  }
+});
+test('Control Center handles a late first cell and a displaced cell during a pull',()=>{
+  for(const wide of [false,true]) for(const design of ['Duo','Duo Filled']) {
+    const m=boot({...defaults,design},undefined,onMobile);
+    const x=controlRow(m,{wide,late:true}), initial=wide?302:26;
+    assert.equal(x.left(),initial);
+    m.tick(16); x.cell.setFrame_(x.frame); x.layout(); m.tick(240);
+    assert.equal(x.left(),initial);
+    assert.ok(x.cell.isHidden() && x.label.isHidden() && x.battery.isHidden());
+    x.cell.setFrame_([13,4,19,15]); x.update();
+    assert.equal(x.left(),initial);
+    m.tick(16); x.cell.setFrame_(x.frame); x.layout();
+    assert.equal(x.left(),initial);
+    m.tick(300);
+    assert.equal(x.left(),initial);
+    assert.equal(m.timers.size,0);
+  }
+});
+test('Control Center follows a moving group, accepts real layout changes and respects manual offsets',()=>{
+  const m=boot({...defaults,auto:false,offsetX:0},undefined,onMobile);
+  const x=controlRow(m,{wide:true});
+  m.tick(350);
+  assert.equal(x.left(),282);
+  x.group.setFrame_([289,21,110,20]); x.update();
+  assert.equal(x.left(),295);
+  x.cell.setFrame_([10,4,19,15]); x.update();
+  assert.equal(x.left(),295);
+  for(let i=0;i<15;i++){m.tick(16);x.update();}
+  assert.equal(x.left(),305);
+  m.setPrefs({offsetX:-12});
+  assert.equal(x.left(),293);
+  m.setPrefs({track:false});
+  const fixed=x.left();
+  x.cell.setFrame_([0,0,0,0]); x.update(); m.tick(500);
+  assert.equal(x.left(),fixed);
+  assert.equal(m.timers.size,0);
+});
+test('a battery arriving before both signals stays put when Volt switches parents',()=>{
+  const m=boot(defaults,undefined,onMobile);
+  const x=controlRow(m,{wide:true,late:true,batteryFirst:true});
+  const root=x.root();
+  assert.equal(x.left(),302);
+  assert.equal(root.superview(),x.bar);
+  m.tick(8); x.label.setFrame_([26,4,29,15]); x.update();
+  assert.equal(x.left(),302);
+  assert.equal(root.superview(),x.group);
+  m.tick(8); x.cell.setFrame_(x.frame); x.update();
+  assert.equal(x.left(),302);
+  assert.equal(x.root(),root);
+  assert.ok(x.battery.isHidden() && x.label.isHidden() && x.cell.isHidden());
+});
+test('a persistent change is remeasured once and a cancelled pull cannot revive a capsule',()=>{
+  const m=boot({...solid,auto:false,offsetX:0},undefined,onMobile), main=panel(m);
+  const x=controlRow(m);
+  x.cell.setFrame_([12,4,19,15]); x.update();
+  assert.equal(x.left(),6);
+  assert.equal(m.timers.size,1);
+  m.tick(240);
+  assert.equal(x.left(),18);
+  assert.equal(m.timers.size,0);
+  for(let i=0;i<12;i++) {
+    const row=controlRow(m,{wide:i%2===0});
+    row.cell.setFrame_([0,0,0,0]); row.update(); m.tick(8);
+    row.bar.removeFromSuperview();
+    m.fire(row.bar.name,'didMoveToWindow',row.bar);
+    assert.equal(row.root(),null);
+    assert.ok(!row.cell.isHidden() && !row.battery.isHidden() && !row.label.isHidden());
+  }
+  m.tick(500);
+  assert.equal(m.timers.size,0);
+  assert.equal(x.left(),18);
+  assert.equal(panels(m).length,2);
+  assert.equal(m.bar.viewWithTag_(73812041),main);
+  assert.ok(!main.isHidden());
+});
+test('Control Center position checks stop while dark and wake with current geometry',()=>{
+  const {m,p}=powerFixture();
+  const x=controlRow(m,{wide:true});
+  let reads=0;
+  x.battery.chargePercent=()=>{reads++;return m.state.charge;};
+  x.cell.setFrame_([14,4,19,15]); x.update();
+  assert.equal(x.left(),302);
+  p.lock(true); p.display(false);
+  const before=reads, writes=m.writes.length;
+  m.tick(60000);
+  assert.equal(reads,before);
+  assert.equal(m.writes.length,writes);
+  assert.equal(m.timers.size,0);
+  p.display(true);
+  assert.equal(x.left(),316);
+});
 test('percentage and network suppression is scoped and immediate after a visibility reset',()=>{
   const m=boot({},undefined,onMobile), x=pullDown(m);
   const pct=m.make(x.label.name,[24,2,24,15],x.group);
