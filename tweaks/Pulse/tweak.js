@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Pulse 0.1.19 | JinSB source
+// Pulse 0.1.20 | JinSB source
 (() => {
   const V=cls("UIView"), tag=73148102;
   let last=new Map(), active=true, stop, warned=false;
@@ -291,13 +291,27 @@
   }
   function maskBadge(b,seen,now){
     const layer=b.layer(),key=String(layer.hash()),old=masked.get(key);
-    seen.add(key);
+    if(seen) seen.add(key);
     if(old && now-old.time<4500 && layer.animationForKey_(maskKey)) return;
     // A finite lifetime restores badges even after an unexpected script stop.
     const a=cls("CAKeyframeAnimation").animationWithKeyPath_("opacity");
     a.setValues_([0,0]);a.setDuration_(15);
     layer.addAnimation_forKey_(a,maskKey);
     masked.set(key,{layer,time:now});
+  }
+  // Newly attached and recycled badges can appear while full scans are suspended.
+  let hideIncoming=false;
+  function badgeReady(b,orig){
+    orig();
+    if(!active || !hideIncoming) return;
+    try{if(b.window()) maskBadge(b,null,Date.now());}
+    catch(e){log("Pulse incoming badge: "+String(e));}
+  }
+  if(typeof hook==="function" && cls("SBIconBadgeView")){
+    for(const selector of ["didMoveToWindow","layoutSubviews"]){
+      try{hook("SBIconBadgeView",selector,badgeReady);}
+      catch(e){log("Pulse badge callback unavailable: "+selector);}
+    }
   }
   function scan(){
     if(!active) return;
@@ -346,6 +360,7 @@
     if(!badgeViews && !last.size && !warned){warned=true;log("Pulse: no supported app icon views. Check JinSB and iOS compatibility.");}
   }
   function clear(){
+    hideIncoming=false;
     restoreExcept(null);
     if(stop) stop();
     stop=null;
@@ -362,7 +377,7 @@
   }
   function start(){
     clear();
-    if(active){stop=every(1.5,tick);tick();}
+    if(active){hideIncoming=!!pref("removeBadges");stop=every(1.5,tick);tick();}
   }
   onSwitch(value=>{active=!!value;start();});
   onPrefs(start);
