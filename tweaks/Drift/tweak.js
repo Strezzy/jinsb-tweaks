@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Drift 0.1.3 · Strezzy
+// Drift 0.1.4 · Strezzy
 (() => {
   const rnd = Math.random, V = cls("UIView"), C = cls("UIColor");
   const styles = {
@@ -148,6 +148,45 @@
           if (widgets.length) break;
         }
       }
+      // An unbroken shelf and overlapping soft crests keep the rim snowy
+      // while the individual grains above it turn over.
+      function powder(strip,width,widget) {
+        const fill = density/100;
+        const depth = (2+fill*10)*Math.min(1,width/52);
+        const span = width*(0.36+0.58*Math.sqrt(fill));
+        const left = (width-span)/2;
+        const cap = V.new();
+        cap.setFrame_([left,8-depth*0.53,span,depth]);
+        cap.setUserInteractionEnabled_(false);
+        strip.addSubview_(cap);
+        const white = C.whiteColor();
+        const ice = C.colorWithRed_green_blue_alpha_(0.81,0.91,1,1);
+        function mound(x,y,w,height,color) {
+          const v = V.new();
+          v.setFrame_([x,y,w,height]);
+          v.setBackgroundColor_(color);
+          v.layer().setCornerRadius_(Math.min(w,height)*0.49);
+          cap.addSubview_(v);
+        }
+        mound(0,depth*0.38,span,depth*0.62,ice);
+        mound(0,depth*0.26,span,depth*0.60,white);
+        const pieces = widget ? Math.min(14,Math.ceil(span/18)) : 6;
+        const unit = span/pieces;
+        for (let i=0;i<pieces;i++) {
+          const bank = Math.sin(Math.PI*(i+0.5)/pieces);
+          const top = depth*(0.27-bank*(0.14+0.32*rnd()));
+          const start = Math.max(0,(i-0.36*rnd())*unit);
+          const end = Math.min(span,(i+1.2+0.35*rnd())*unit);
+          mound(start,top,end-start,depth*(0.74+0.14*rnd())-top,white);
+        }
+        const grow = Math.min(3,fade*0.25)*(0.68+0.3*rnd());
+        for (const [key,values] of [["transform.scale.y",[0.06,0.32,0.74,1]],["opacity",[0,0.55,0.9,1]]]) {
+          const a = cls("CAKeyframeAnimation").animationWithKeyPath_(key);
+          a.setValues_(values);
+          a.setDuration_(grow);
+          cap.layer().addAnimation_forKey_(a,"drift.powder."+key);
+        }
+      }
       let budget = 120;
       const targets = widgets.concat(dockIcons,pageIcons.slice(0,limit));
       let remaining = targets.length;
@@ -156,6 +195,7 @@
         // Allow the visible crest to straddle the edge when the parent permits.
         const strip = mount(icon,[0,-8,width,20],false);
         deposits.push(strip);
+        if (kind === "Snow") powder(strip,width,widget);
         const rich = kind === "Snow" || kind === "Cherry blossoms";
         const wanted = 1+Math.round(density/100*((rich ? 7 : 4)+(widget ? 4 : 0))+rnd()*0.7);
         const amount = Math.min(Math.ceil(budget/remaining--),wanted);
@@ -165,14 +205,14 @@
           const d = snow ? 2.6+3.1*rnd() : Math.min(10,base)*(0.67+0.33*rnd());
           const v = particle(strip,d,!snow);
           const period = fade*(rich ? 1.9+0.65*rnd() : 1.5+0.55*rnd());
-          const phase = rnd(), path = [], alpha = [];
+          const phase = melt && !widget && k===0 ? rnd()*0.065 : rnd(), path = [], alpha = [];
           const lane = (k+rnd())/amount;
           const drip = melt && !widget && k===0 && streams<14;
           const water = [], visibility = [], stretch = [];
           // Each independently phased loop visits three different parts of the rim.
           for (let pass=0;pass<3;pass++) {
             const margin = widget ? Math.min(0.14,22/width) : 0.12;
-            const u = margin+(1-2*margin)*((lane+pass*0.33+0.19*rnd())%1);
+            const u = drip ? (pass===1 ? 0.87 : 0.13)+(rnd()-0.5)*0.05 : margin+(1-2*margin)*((lane+pass*0.33+0.19*rnd())%1);
             const x = width*u, edge = widget ? 0 : Math.max(0,Math.abs(u-0.5)-0.26);
             const y = 8+width*edge*edge*2.5+d*(0.04+0.32*rnd());
             const rest = point(x,y);
@@ -196,7 +236,7 @@
             try {
               holder = waterLayer(icon,width);
               if (holder) {
-                const bead = particle(holder,4.4,false);
+                const bead = particle(holder,3.8,false);
                 bead.setBackgroundColor_(C.colorWithRed_green_blue_alpha_(0.47,0.84,1,0.94));
                 const glint = V.new();
                 glint.setFrame_([0.7,0.6,1.6,1.6]);
