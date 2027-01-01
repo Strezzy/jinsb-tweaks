@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Drift 0.1.8 · Strezzy
+// Drift 0.1.9 · Strezzy
 (() => {
   const rnd = Math.random, V = cls("UIView"), C = cls("UIColor");
   const styles = {
@@ -34,8 +34,18 @@
     else parent.addSubview_(v);
     return v;
   }
+  const KF=cls("CAKeyframeAnimation"), Value=cls("NSValue");
   function animate(v, key, values, seconds, phase, times) {
-    const a = cls("CAKeyframeAnimation").animationWithKeyPath_(key);
+    // Keep both endpoints of every constant interval, including wraparound holds.
+    if (values.length >= 30) {
+      const v=[], t=[], end=values.length-1;
+      for(let i=0;i<=end;i++){
+        if(i && i<end && values[i]===values[i-1] && values[i]===values[i+1]) continue;
+        v.push(values[i]); t.push(times ? times[i] : i/end);
+      }
+      if(v.length<values.length){ values=v; times=t; }
+    }
+    const a = KF.animationWithKeyPath_(key);
     a.setValues_(values);
     if (times) a.setKeyTimes_(times);
     a.setDuration_(seconds);
@@ -43,7 +53,7 @@
     a.setTimeOffset_(seconds * phase);
     v.layer().addAnimation_forKey_(a, "drift." + key);
   }
-  const point = (x,y) => cls("NSValue").valueWithCGPoint_([x,y]);
+  const point = (x,y) => Value.valueWithCGPoint_([x,y]);
   function build(w,h,mode) {
     const kind = pref("effect") || "Snow", style = styles[kind] || styles.Snow;
     const [glyph,rgb,base,velocity,spread] = style;
@@ -99,6 +109,7 @@
       const density = clamp("collection",0,100,85);
       if (!density) return;
       const melt = kind === "Snow" && (pref("melt") == null || !!pref("melt"));
+      const depthSetting=clamp("powderDepth",50,125,75);
       let streams = 0;
       // Keep the water layer local to the moving icon wherever clipping permits.
       function waterLayer(icon,width) {
@@ -157,7 +168,7 @@
         return r-Math.sqrt(Math.max(0,r*r-dx*dx));
       }
       function powder(strip,width,widget) {
-        const depth = (1.4+4.3*density/100)*clamp("powderDepth",50,125,75)/100*Math.min(1,width/50);
+        const depth = (1.4+4.3*density/100)*depthSetting/100*Math.min(1,width/50);
         const radius = shoulder(width,widget);
         // Measure the curve at each grain center. Keep the diameter independent
         // of horizontal spacing so even the last grain is a circle.
@@ -181,7 +192,7 @@
           grain.setBackgroundColor_(edge<0.65 || rnd()<0.15 ? ice : white);
           const layer = grain.layer();
           layer.setCornerRadius_(size/2);
-          const a = cls("CAKeyframeAnimation").animationWithKeyPath_("transform.scale");
+          const a = KF.animationWithKeyPath_("transform.scale");
           // Start in separate patches, then fill toward the corners.
           const delay = Math.floor(4*rnd()+2*(1-edge));
           a.setValues_([...Array(delay+1).fill(0.001),0.18,0.42,0.66,0.84,0.94,1]);
@@ -217,7 +228,7 @@
             const margin = widget ? Math.min(0.14,22/width) : 0.12;
             const u = drip ? (pass===1 ? 0.87 : 0.13)+(rnd()-0.5)*0.05 : margin+(1-2*margin)*((lane+pass*0.33+0.19*rnd())%1);
             const x = width*u, edge = widget ? 0 : Math.max(0,Math.abs(u-0.5)-0.26);
-            const y = snow ? Math.max(1.4,8+rim(width,widget,x)-((1.4+4.3*density/100)*clamp("powderDepth",50,125,75)/100)*Math.min(1,width/50)*(0.28+0.24*rnd())*Math.min(1,Math.min(x,width-x)/shoulder(width,widget))) : 8+width*edge*edge*2.5+d*(0.04+0.32*rnd());
+            const y = snow ? Math.max(1.4,8+rim(width,widget,x)-((1.4+4.3*density/100)*depthSetting/100)*Math.min(1,width/50)*(0.28+0.24*rnd())*Math.min(1,Math.min(x,width-x)/shoulder(width,widget))) : 8+width*edge*edge*2.5+d*(0.04+0.32*rnd());
             const rest = point(x,y);
             const peak = 0.68+0.32*rnd();
             const arrival = point(x+(rnd()-0.5)*8,-d);
