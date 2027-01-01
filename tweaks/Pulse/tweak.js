@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Pulse 0.1.18 | JinSB source
+// Pulse 0.1.19 | JinSB source
 (() => {
   const V=cls("UIView"), tag=73148102;
   let last=new Map(), active=true, stop, warned=false;
@@ -280,12 +280,33 @@
       }
     }
   }
+  // Only mask presentation opacity. Leave the system badge and model alpha intact.
+  const masked=new Map(), maskKey="pulse.removeBadges";
+  function restoreExcept(seen){
+    for(const [key,r] of masked){
+      if(seen && seen.has(key)) continue;
+      try{r.layer.removeAnimationForKey_(maskKey);}catch(_){}
+      masked.delete(key);
+    }
+  }
+  function maskBadge(b,seen,now){
+    const layer=b.layer(),key=String(layer.hash()),old=masked.get(key);
+    seen.add(key);
+    if(old && now-old.time<4500 && layer.animationForKey_(maskKey)) return;
+    // A finite lifetime restores badges even after an unexpected script stop.
+    const a=cls("CAKeyframeAnimation").animationWithKeyPath_("opacity");
+    a.setValues_([0,0]);a.setDuration_(15);
+    layer.addAnimation_forKey_(a,maskKey);
+    masked.set(key,{layer,time:now});
+  }
   function scan(){
     if(!active) return;
     const next=new Map(), owners=new Map(), badges=new Map(), iconClass=cls("SBIconView");
+    const hide=!!pref("removeBadges"), seen=hide?new Set():null, now=Date.now();
     let badgeViews=false;
     if(cls("SBIconBadgeView")){
       for(const b of views("SBIconBadgeView")){
+        if(hide) maskBadge(b,seen,now);
         let a=b, visible=!!b.window();
         for(let i=0;a && i<7;i++,a=a.superview()){
           if(a.isHidden() || a.alpha()<.01) visible=false;
@@ -297,7 +318,8 @@
         }
       }
     }
-    const only=!!pref("newOnly"), now=Date.now();
+    restoreExcept(seen);
+    const only=!!pref("newOnly");
     const candidates=badgeViews && !only && last.size ? owners.values() : views("SBIconView");
     for(const v of candidates){
       if(!v.window() || v.isHidden() || !v.respondsToSelector_("icon")) continue;
@@ -317,13 +339,14 @@
       next.set(key,{v,id,n,until,run,time:bounce?now:(same?old.time:0)});
       if(run && enabled("glow")) glow(v,id);
       else if(!run && same && old.run) remove(v);
-      if(enabled("bounce") && bounce) hop(v,badges.get(key));
+      if(enabled("bounce") && bounce) hop(v,hide?null:badges.get(key));
     }
     for(const [k,r] of last) if(!next.has(k) && r.n) remove(r.v);
     last=next;
     if(!badgeViews && !last.size && !warned){warned=true;log("Pulse: no supported app icon views. Check JinSB and iOS compatibility.");}
   }
   function clear(){
+    restoreExcept(null);
     if(stop) stop();
     stop=null;
     for(const r of last.values()) if(r.run) remove(r.v);
