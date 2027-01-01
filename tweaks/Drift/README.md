@@ -1,4 +1,4 @@
-# Drift 0.1.5
+# Drift 0.1.6
 
 Experimental Home Screen animation for jinsb. Refresh Strezzy Tweaks, select Drift and try Snow behind icons at density 24. Turn off competing overlays first. Switch off before updating. No Lock Screen support.
 
@@ -8,4 +8,4 @@ Run node --test test/drift.test.mjs for mock lifecycle checks. On hardware check
 
 Collection density is independent of falling particle count. Try 80% with Fade at 10 seconds for blossoms. Optional melting animates one deposit per eligible icon (up to 14) into a bead. Widget deposits only fade. Ancestors can clip drops. Water is simulated and does not interact with lower icons.
 
-Snow in Collect mode immediately draws a full-width powder cap. Powder Depth adjusts thickness independently of fade time. Collection density controls its coverage and thickness. Fade controls the loose grains. Set collection to zero to clear the cap. With melting turned on, a few small beads begin near the sides after the cap grows. This is a visual simulation, independent of actual flake impacts.
+Snow in Collect mode gradually builds small irregular banks of powder with tapered corners using an estimated radius. Snow buildup sets the approximate growth time (2–20 seconds, default 6). Powder Depth adjusts thickness independently of fade time. Collection density controls its coverage and thickness. Fade controls the loose grains. Set collection to zero to clear the cap. With melting turned on, a few small beads begin near the sides after the cap grows. This is a visual simulation, independent of actual flake impacts.
