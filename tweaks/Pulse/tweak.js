@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Pulse 0.1.3 | experimental JinSB source
+// Pulse 0.1.4 | experimental JinSB source
 (() => {
   const V=cls("UIView"), tag=73148102;
   let last=new Map(), active=true, stop, warned=false;
@@ -8,6 +8,10 @@
     const halo=v.viewWithTag_(tag);
     if(halo) halo.removeFromSuperview();
     v.layer().removeAnimationForKey_("pulse.hop");
+    if(pref("style")==="Rubber" && v.respondsToSelector_("iconImageView")){
+      const image=v.iconImageView();
+      if(image) image.layer().removeAnimationForKey_("pulse.rubber");
+    }
   }
   // Rounded-square alpha mask. The outermost pixels are fully transparent.
   let feather;
@@ -55,6 +59,32 @@
     v.insertSubview_atIndex_(halo,0);
   }
   function hop(v){
+    if(pref("style")==="Rubber" && v.respondsToSelector_("iconImageView")){
+      const image=v.iconImageView();
+      const h=image && image.bounds()[3];
+      if(h>=28 && h<=110){
+        const times=[0,.10,.18,.27,.36,.44,.53,.59,.66,.72,.79,.86,.93,1];
+        const stretch=[1,.92,1.12,1.05,1,1.03,1.10,1,.84,.96,1.05,1,.97,1];
+        const lift=[0,0,.09,.155,.18,.164,.10,0,0,.012,.045,.025,0,0];
+        function track(path,values){
+          const a=cls("CAKeyframeAnimation").animationWithKeyPath_(path);
+          a.setValues_(values);
+          a.setKeyTimes_(times);
+          a.setDuration_(.62);
+          return a;
+        }
+        // Keep the bottom edge planted through compression.
+        const group=cls("CAAnimationGroup").animation();
+        group.setAnimations_([
+          track("transform.scale.y",stretch),
+          track("transform.scale.x",stretch.map(y=>1/y)),
+          track("transform.translation.y",stretch.map((y,i)=>h*((1-y)/2-lift[i])))
+        ]);
+        group.setDuration_(.62);
+        image.layer().addAnimation_forKey_(group,"pulse.rubber");
+        return;
+      }
+    }
     const a=cls("CAKeyframeAnimation").animationWithKeyPath_("transform.translation.y");
     a.setValues_([0,-3,-6,-7,-6,-3,0,-1.4,0]);
     a.setDuration_(.43);
