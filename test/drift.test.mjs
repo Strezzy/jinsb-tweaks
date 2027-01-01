@@ -35,7 +35,7 @@ function surfaces(pkg, melt=false, effect='Snow', collection=70) {
     const strips=[], paths=[];
     let off;
     const mock=(type='')=>new Proxy({}, {get(_,k){
-      if(k==='addAnimation_forKey_')return (_,key)=>{if(key==='drift.powder.transform.scale.y')caps++};
+      if(k==='setFrame_')return ([x,y,w,h])=>{if(x===0 && (w===60||w===320) && y>0 && y<8 && y+h>8)caps++};
       if(k==='clipsToBounds')return ()=>false;
       if(k==='setKeyTimes_')return a=>{if(a.some((x,i)=>i && x<=a[i-1]) || a.at(-1)!==1) throw Error('times'); drops++};
       if(k==='bounds')return ()=>type==='root'?[0,0,390,844]:type==='widget'?[0,0,320,145]:[0,0,60,60];
@@ -49,11 +49,11 @@ function surfaces(pkg, melt=false, effect='Snow', collection=70) {
     const views=name=>({SBRootFolderView:[root],SBDockView:[bar],SBIconImageView:[mock('page'),mock('dockIcon')],SBHWidgetView:[mock('widget')]}[name]||[]);
     const env={cls:()=>mock(),views,pref:k=>prefs[k],onSwitch:f=>off=f,whenGone(){},every(){},onPrefs(){},log:m=>{throw Error(m)}};
     Function(...Object.keys(env),pkg.script)(...Object.values(env));
-    if(caps !== (collection && effect==='Snow' ? 1+Number(dock)+Number(widgets) : 0)) throw Error('powder coverage');
+    if(caps !== 2*(collection && effect==='Snow' ? 1+Number(dock)+Number(widgets) : 0)) throw Error('powder coverage');
     if(!collection){if(drops || paths.length) throw Error('zero');off(false);continue;}
     if(drops !== (melt && effect==='Snow' ? (dock?6:3):0)) throw Error('melt toggle');
     if(strips.includes('widget')!==widgets || strips.includes('dockIcon')!==dock || !strips.includes('page')) throw Error('surface selection');
-    if(!paths.length || paths.some(a=>a[1][0]===a[13][0] || a[1][1]<8 || a[1][1]>14)) throw Error('rim paths');
+    if(!paths.length || paths.some(a=>a[1][0]===a[13][0] || a[1][1]<(effect==="Snow"?1:8) || a[1][1]>14)) throw Error('rim paths');
     off(false);
   }
 }
