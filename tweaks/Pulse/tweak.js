@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Pulse 0.1.6 | experimental JinSB source
+// Pulse 0.1.7 | JinSB source
 (() => {
   const V=cls("UIView"), tag=73148102;
   let last=new Map(), active=true, stop, warned=false;
@@ -105,22 +105,24 @@
   }
   function scan(){
     if(!active) return;
-    const next=new Map(), owners=new Set();
+    const next=new Map(), owners=new Map(), iconClass=cls("SBIconView");
     let badgeViews=false;
     if(cls("SBIconBadgeView")){
       for(const b of views("SBIconBadgeView")){
         let a=b, visible=!!b.window();
         for(let i=0;a && i<7;i++,a=a.superview()){
           if(a.isHidden() || a.alpha()<.01) visible=false;
-          if(a.isKindOfClass_(cls("SBIconView"))){
+          if(a.isKindOfClass_(iconClass)){
             badgeViews=true;
-            if(visible) owners.add(String(a.hash()));
+            if(visible) owners.set(String(a.hash()),a);
             break;
           }
         }
       }
     }
-    for(const v of views("SBIconView")){
+    const only=!!pref("newOnly"), now=Date.now();
+    const candidates=badgeViews && !only && last.size ? owners.values() : views("SBIconView");
+    for(const v of candidates){
       if(!v.window() || v.isHidden() || !v.respondsToSelector_("icon")) continue;
       const icon=v.icon();
       if(!icon) { if(v.viewWithTag_(tag)) remove(v); continue; }
@@ -130,9 +132,8 @@
       const count=typeof raw==="number" || typeof raw==="string"?Number(raw):0;
       const value=Number.isFinite(count) && count>0?count:0;
       const n=badgeViews?(owners.has(key)?value||1:0):value;
-      if(!old || old.id!==id || (!n && v.viewWithTag_(tag))) remove(v);
+      if(old ? old.id!==id : v.viewWithTag_(tag)) remove(v);
       const same=old && old.id===id, raised=same && n>old.n;
-      const only=!!pref("newOnly"), now=Date.now();
       const until=raised?now+3200:(same?old.until:0);
       const run=n>0 && (!only || now<until);
       const bounce=run && (raised || (!only && (!same || !old.n || now-old.time>=4500)));
@@ -143,15 +144,20 @@
     }
     for(const [k,r] of last) if(!next.has(k) && r.n) remove(r.v);
     last=next;
-    if(!last.size && !warned){warned=true;log("Pulse: no supported app icon views. Check JinSB and iOS compatibility.");}
+    if(!badgeViews && !last.size && !warned){warned=true;log("Pulse: no supported app icon views. Check JinSB and iOS compatibility.");}
   }
   function clear(){
     if(stop) stop();
     stop=null;
-    for(const r of last.values()) remove(r.v);
+    for(const r of last.values()) if(r.run) remove(r.v);
     last.clear();
   }
   function tick(){
+    // Avoid competing with page animations during touch tracking.
+    try{
+      const loop=cls("NSRunLoop");
+      if(loop && loop.currentRunLoop().currentMode()==="UITrackingRunLoopMode") return;
+    }catch(_){}
     try{scan();}catch(e){active=false;clear();log("Pulse paused: "+String(e));}
   }
   function start(){
