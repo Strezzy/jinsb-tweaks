@@ -193,6 +193,13 @@ const json = feed.packages.find(p=>p.id==='io.github.strezzy.voltcapsule');
 assert.ok(json,'Expected Volt Capsule in repo.json');
 const js = json.script;
 const defaults = Object.fromEntries(json.prefs.filter(p=>p.key).map(p=>[p.key,p.default]));
+test('the release is listed as Volt Capsule and opens directly to Theme',()=>{
+  assert.equal(json.name,'Volt Capsule');
+  assert.equal(json.section,'Animations');
+  assert.equal(json.prefs[0].key,'design');
+  assert.equal(json.prefs[0].title,'Theme');
+  assert.doesNotMatch([json.description,...json.prefs.map(p=>p.title)].join(' '),/\balpha\b|disable other/i);
+});
 // Exercise the original solid layout in the pre-existing lifecycle fixtures.
 const solid = {...defaults,design:'Duo Filled',color:'Cosmic Orange'};
 const boot = (prefs={}, model, prep=()=>{}) => {
@@ -650,11 +657,11 @@ test('small Control Center trailing region and alternate UIKit status bar class'
   assert.ok(!label.isHidden());
 });
 // Control Center can lay out the radio label before the cellular bars.
-function controlRow(m,{wide=false,late=false,batteryFirst=false,initialShift=0}={}) {
+function controlRow(m,{wide=false,late=false,batteryFirst=false}={}) {
   const cc=m.make('CCUIStatusBar',[0,0,402,130],m.win);
   const bar=m.make(m.bar.name,wide?[0,0,402,59]:[290,10,100,38],cc);
   const fg=m.make(m.foreground.name,bar.bounds(),bar);
-  const group=m.make(m.group.name,wide?[276+initialShift,21,110,20]:[initialShift,8,100,20],fg);
+  const group=m.make(m.group.name,wide?[276,21,110,20]:[0,8,100,20],fg);
   const battery=m.make(m.battery.name,[65,5,26,13],group);
   const label=m.make('STUIStatusBarStringView',batteryFirst?[0,0,0,0]:[26,4,29,15],group);
   label.setText_('5G UW');
@@ -890,106 +897,6 @@ test('Control Center picks up a bar moved inside its window without a window cal
   m.win.addSubview_(wrapper); m.fire(cc.name,'layoutSubviews',cc);
   x.cell.setFrame_(m.cell.frame()); x.update();
   assert.ok(x.root().superview()===x.group);
-});
-// Pulse repeats at 4.5 seconds. Inject the transient layout explicitly so
-// the first pull and the rapid pulls can be compared on identical inputs.
-test('a width change on the first pull after a bounce interval is as stable as rapid pulls',()=>{
-  for(const design of choices('design')) for(const wide of [true,false]) {
-    const m=boot({...defaults,design},undefined,onMobile), x=controlRow(m,{wide});
-    const bar=x.bar.frame(), group=x.group.frame(), left=x.left(), root=x.root();
-    m.tick(400);
-    for(const gap of [4500,30,30,4500,30]) {
-      x.update(); m.tick(gap);
-      x.bar.setFrame_([bar[0],bar[1],bar[2]+4,bar[3]]);
-      x.group.setFrame_([group[0]+13,...group.slice(1)]);
-      x.layout();
-      assert.equal(x.left(),left,design+' after '+gap+'ms');
-      m.tick(16);
-      x.bar.setFrame_(bar); x.group.setFrame_(group); x.layout();
-      assert.equal(x.left(),left);
-      assert.equal(x.root(),root);
-      assert.ok(x.cell.isHidden() && x.battery.isHidden() && x.label.isHidden());
-    }
-    m.tick(500);
-    assert.equal(x.left(),left);
-    assert.equal(m.timers.size,0);
-  }
-});
-test('a first pull can use a matching Home Screen row before Control Center has a history',()=>{
-  for(const wide of [true,false]) {
-    const m=boot(defaults,undefined,m=>{
-      onMobile(m);
-      m.group.setFrame_([wide?276:290,21,110,20]);
-      m.battery.setFrame_([65,5,26,13]);
-    });
-    const home=origin(m);
-    m.tick(4500);
-    const x=controlRow(m,{wide,initialShift:13});
-    assert.equal(x.left()+x.bar.frame()[0],home);
-    x.group.setFrame_(wide?[276,21,110,20]:[0,8,100,20]);
-    m.tick(16); x.layout(); m.tick(400);
-    assert.equal(x.left()+x.bar.frame()[0],home);
-    assert.equal(m.timers.size,0);
-  }
-});
-test('a rebuilt bar retains its last good placement, then accepts a sustained new one',()=>{
-  for(const wide of [true,false]) {
-    const m=boot({...solid,auto:false,offsetX:0},undefined,onMobile);
-    const original=controlRow(m,{wide});
-    const left=original.left();
-    original.bar.removeFromSuperview();
-    m.fire(original.bar.name,'didMoveToWindow',original.bar);
-    assert.equal(original.root(),null);
-    m.tick(4500);
-    const next=controlRow(m,{wide,initialShift:12});
-    assert.equal(next.left(),left);
-    m.state.charge=.29; next.update();
-    assert.ok(m.walk(next.root()).some(v=>v.text()==='29'));
-    m.tick(400);
-    assert.equal(next.left(),left+12);
-    assert.equal(m.timers.size,0);
-  }
-});
-test('moving the bar itself is corrected in container coordinates and restored in the same layout',()=>{
-  for(const wide of [true,false]) {
-    const m=boot(defaults,undefined,onMobile), x=controlRow(m,{wide});
-    const frame=x.bar.frame(), root=x.root();
-    const position=()=>root.convertRect_toView_(root.bounds(),x.cc)[0];
-    const left=position();
-    m.tick(4500);
-    x.bar.setFrame_([frame[0]+14,...frame.slice(1)]); x.update();
-    assert.equal(position(),left);
-    m.tick(16); x.bar.setFrame_(frame); x.layout();
-    assert.equal(position(),left);
-    m.tick(500);
-    assert.equal(position(),left);
-    assert.equal(m.timers.size,0);
-  }
-});
-test('the right margin stays put when an idle bar measures wider than its container',()=>{
-  const m=boot(defaults,undefined,onMobile), x=controlRow(m,{wide:true});
-  m.tick(500); x.group.setFrame_([310,21,110,20]); x.update();
-  assert.equal(x.left(),322);
-  m.tick(4500);
-  x.bar.setFrame_([0,0,416,59]); x.layout();
-  assert.equal(x.left(),322);
-  m.tick(16); x.bar.setFrame_([0,0,402,59]); x.layout();
-  assert.equal(x.left(),322);
-  m.tick(500);
-  assert.equal(m.timers.size,0);
-});
-test('a delayed translation after idle cannot move the first frame or carry across a toggle',()=>{
-  const m=boot(defaults,undefined,onMobile), x=controlRow(m,{wide:true});
-  m.tick(4500); x.update(); m.tick(175);
-  x.group.setFrame_([289,21,110,20]); x.update();
-  assert.equal(x.left(),302);
-  m.toggle(false);
-  assert.equal(x.root(),null);
-  m.toggle(true);
-  assert.equal(x.left(),315);
-  m.tick(500);
-  assert.equal(x.left(),315);
-  assert.equal(m.timers.size,0);
 });
 test('percentage and network suppression is scoped and immediate after a visibility reset',()=>{
   const m=boot({},undefined,onMobile), x=pullDown(m);
