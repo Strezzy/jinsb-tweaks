@@ -1,7 +1,7 @@
 {
   "id": "io.github.strezzy.pulse",
   "name": "Pulse",
-  "version": "0.1.7",
+  "version": "0.1.8",
   "author": "Strezzy",
   "section": "Animations",
   "description": "Pulsing app-colored glows and adjustable Rubber or Classic bounces for notification badges.",
