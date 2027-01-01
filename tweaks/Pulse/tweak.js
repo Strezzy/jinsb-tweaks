@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Pulse 0.1.12 | JinSB source
+// Pulse 0.1.13 | JinSB source
 (() => {
   const V=cls("UIView"), tag=73148102;
   let last=new Map(), active=true, stop, warned=false;
@@ -72,6 +72,14 @@
     group.setRepeatCount_(1e8);
     halo.setAlpha_(0);
     halo.layer().addAnimation_forKey_(group,"pulse.breathe");
+    if(pref("style")==="Cartoon Chaos"){
+      for(let j=1;j<=3;j++){
+        const echo=V.new(), m=cls("UIImageView").alloc().initWithImage_(feather);
+        echo.setFrame_([0,0,size,size]);m.setFrame_([0,0,size,size]);
+        echo.setMaskView_(m);echo.setBackgroundColor_(halo.backgroundColor());
+        echo.setAlpha_(0);echo.setTag_(tag+1+j);carrier.addSubview_(echo);
+      }
+    }
     carrier.addSubview_(halo);
     whenGone(carrier,"removeFromSuperview",0);
     v.insertSubview_atIndex_(carrier,0);
@@ -105,6 +113,9 @@
     g.setAnimations_(parts);
     g.setDuration_(.72);
     b.layer().addAnimation_forKey_(g,"pulse.badge");
+    ripple(b,part,.72);
+  }
+  function ripple(b,part,duration){
     if(!b.bounds) return;
     const [x,y,w,d]=b.bounds();
     if(!(d>0 && w>0)) return;
@@ -124,12 +135,64 @@
     }
     ring.setFrame_([x-.2*w,y-.2*d,1.4*w,1.4*d]);
     const flash=cls("CAAnimationGroup").animation();
-    flash.setAnimations_([
+    if(duration===1.04) flash.setAnimations_([
+      part("opacity",[0,0,0,0,.9,.55,.2,0,0,0,0,0,0,0,0,0,0]),
+      part("transform.scale",[1,1,1,1,1.1,1.42,1.65,1.75,1.75,1.75,1.75,1.75,1.75,1.75,1.75,1.75,1.75])
+    ]);
+    else flash.setAnimations_([
       part("opacity",[0,0,0,0,0,.85,.46,.17,0,0,0,0,0,0,0,0]),
       part("transform.scale",[1,1,1,1,1,1.13,1.38,1.51,1.6,1.6,1.6,1.6,1.6,1.6,1.6,1.6])
     ]);
-    flash.setDuration_(.72);
+    flash.setDuration_(duration);
     ring.layer().addAnimation_forKey_(flash,"pulse.red");
+  }
+  function chaos(v,image,b,h,factor){
+    // Coil, stretch diagonally, orbit once, hit the floor and recoil.
+    const times=[0,.06,.12,.19,.25,.31,.37,.43,.49,.55,.61,.67,.72,.8,.88,.94,1];
+    const rise=h*(.45+.55*factor), turn=2*Math.PI;
+    function track(path,a){
+      const k=cls("CAKeyframeAnimation").animationWithKeyPath_(path);
+      k.setValues_(a);k.setKeyTimes_(times);k.setDuration_(1.04);return k;
+    }
+    function play(view,key,tracks){
+      const group=cls("CAAnimationGroup").animation();
+      group.setAnimations_(tracks);group.setDuration_(1.04);
+      view.layer().addAnimation_forKey_(group,key);
+    }
+    const x=[0,-.02,-.04,.05,.17,.19,.09,-.06,-.15,-.1,.015,.055,0,-.075,.035,-.012,0];
+    const y=[0,.06,.01,-.245,-.38,-.27,-.16,-.16,-.26,-.36,-.32,-.14,.095,-.11,.03,-.012,0];
+    const sy=[1,.82,1.05,1.64,1.32,.94,.76,.7,.78,.89,1.14,1.25,.62,1.25,.9,1.04,1];
+    const sx=[1,1.13,.9,.48,.59,.78,.82,.88,.85,.8,.76,.8,1.26,.82,1.08,.96,1];
+    const angle=[0,-.08,.16,.52,.98,1.69,2.52,3.42,4.44,5.4,6.04,6.45,turn,turn-.39,turn+.17,turn-.055,turn];
+    const motion=[
+      track("transform.translation.x",x.map(n=>h*n)),
+      track("transform.translation.y",y.map(n=>n<0?rise*n:h*n)),
+      track("transform.scale.x",sx),track("transform.scale.y",sy),track("transform.rotation.z",angle)
+    ];
+    play(image,"pulse.rubber",motion);
+    const c=enabled("glow") && v.viewWithTag_(tag);
+    if(c){
+      play(c,"pulse.follow",motion.concat(track("opacity",[1,1,1,1,1,1,1,1,1,1,1,.9,0,0,.78,1,1])));
+      // Three feathered echoes form a tapered arc behind the spinning icon.
+      for(let j=1;j<=3;j++){
+        const echo=c.viewWithTag_ && c.viewWithTag_(tag+1+j);
+        if(!echo) continue;
+        const strength=Math.min(.65,Math.max(.05,Number(pref("strength")||32)/100));
+        play(echo,"pulse.arc",[
+          track("opacity",[0,0,0,.25,.7,1,1,1,1,1,.65,.25,0,0,0,0,0].map(n=>n*strength*(.95-.2*j))),
+          track("transform.translation.x",times.map(t=>-h*.135*j*Math.sin(Math.PI*t))),
+          track("transform.translation.y",times.map(t=>h*.031*j*j*Math.sin(Math.PI*t))),
+          track("transform.scale",times.map(()=>1-.12*j))
+        ]);
+      }
+    }
+    if(!b || b.isDescendantOfView_(image)) return;
+    play(b,"pulse.badge",[
+      track("transform.translation.x",[0,0,.06,.085,.03,-.075,-.22,-.33,-.35,-.27,-.14,-.02,.02,-.04,.015,0,0].map(n=>n*h)),
+      track("transform.translation.y",[0,-.045,-.34,-.62,-.67,-.53,-.32,-.17,-.105,-.12,-.15,-.1,.08,-.17,.035,-.02,0].map(n=>n*rise)),
+      track("transform.scale.y",[1,.84,1.25,1.13,.85,1.05,1,1,1,1,1,1.14,.68,1.2,.92,1.05,1])
+    ]);
+    ripple(b,track,1.04);
   }
   function hop(v,badge){
     const factor=Math.min(200,Math.max(50,Number(pref("height"))||100))/100;
@@ -137,6 +200,7 @@
       const image=v.iconImageView();
       const h=image && image.bounds()[3];
       if(h>=28 && h<=110){
+        if(pref("style")==="Cartoon Chaos") return chaos(v,image,badge,h,factor);
         const tug=pref("style")==="Tug";
         const duration=tug ? .72 : .62;
         const times=tug ? tugTimes.map(t=>t/duration) : [0,.10,.18,.27,.36,.44,.53,.59,.66,.72,.79,.86,.93,1];
