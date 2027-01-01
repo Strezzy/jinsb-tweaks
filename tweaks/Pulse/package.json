@@ -1,7 +1,7 @@
 {
   "id": "io.github.strezzy.pulse",
   "name": "Pulse",
-  "version": "0.1.8",
+  "version": "0.1.9",
   "author": "Strezzy",
   "section": "Animations",
   "description": "Pulsing app-colored glows and adjustable Rubber or Classic bounces for notification badges.",
@@ -47,6 +47,18 @@
       "max": 200,
       "step": 5,
       "default": 100
+    },
+    {
+      "key": "badgeBounce",
+      "kind": "switch",
+      "title": "Badge bounce (Rubber)",
+      "default": true
+    },
+    {
+      "key": "badgePulse",
+      "kind": "switch",
+      "title": "Red pulse at badge peak",
+      "default": true
     },
     {
       "key": "strength",
