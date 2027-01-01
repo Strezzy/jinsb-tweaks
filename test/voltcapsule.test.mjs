@@ -729,7 +729,7 @@ test('Control Center follows a moving group, accepts real layout changes and res
   assert.equal(x.left(),fixed);
   assert.equal(m.timers.size,0);
 });
-test('a battery arriving before both signals stays put when Volt switches parents',()=>{
+test('a battery arriving before both signals stays on the stable Control Center bar',()=>{
   const m=boot(defaults,undefined,onMobile);
   const x=controlRow(m,{wide:true,late:true,batteryFirst:true});
   const root=x.root();
@@ -737,7 +737,7 @@ test('a battery arriving before both signals stays put when Volt switches parent
   assert.equal(root.superview(),x.bar);
   m.tick(8); x.label.setFrame_([26,4,29,15]); x.update();
   assert.equal(x.left(),302);
-  assert.equal(root.superview(),x.group);
+  assert.equal(root.superview(),x.bar);
   m.tick(8); x.cell.setFrame_(x.frame); x.update();
   assert.equal(x.left(),302);
   assert.equal(x.root(),root);
@@ -782,6 +782,114 @@ test('Control Center position checks stop while dark and wake with current geome
   assert.equal(m.timers.size,0);
   p.display(true);
   assert.equal(x.left(),316);
+});
+test('a long signal gap and a hidden interval do not commit the Wi-Fi or radio position',()=>{
+  for(const design of choices('design')) {
+    const m=boot({...defaults,design},undefined,onMobile);
+    const x=controlRow(m,{wide:true}), root=x.root();
+    m.tick(500);
+    x.cell.setFrame_([0,0,0,0]); x.update();
+    m.tick(220);
+    assert.equal(x.left(),302);
+    assert.equal(m.timers.size,0);
+    x.bar.setHidden_(true); m.fire(x.bar.name,'setHidden:',x.bar,true);
+    m.tick(30000);
+    x.bar.setHidden_(false); m.fire(x.bar.name,'setHidden:',x.bar,false);
+    assert.equal(x.left(),302);
+    x.group.setFrame_([294,21,110,20]); x.update();
+    m.tick(200);
+    assert.equal(x.left(),302);
+    x.group.setFrame_([276,21,110,20]);
+    m.tick(16); x.cell.setFrame_(x.frame); x.layout();
+    assert.equal(x.left(),302);
+    m.tick(400);
+    assert.equal(x.root(),root);
+    assert.equal(x.left(),302);
+    assert.equal(m.timers.size,0);
+    assert.ok(x.cell.isHidden() && x.label.isHidden() && x.battery.isHidden());
+  }
+});
+test('a delayed full-width Control Center row uses the matching pre-scroll signal span',()=>{
+  for(const design of ['Duo','Duo Filled']) for(const shift of [null,13]) {
+    const m=boot({...defaults,design},undefined,m=>{
+      m.group.setFrame_([276,21,110,20]);
+      m.battery.setFrame_([65,5,26,13]);
+    });
+    for(let i=0;i<80;i++){layout(m);m.tick(16);}
+    m.tick(300);
+    const initial=origin(m);
+    assert.equal(initial,302);
+    m.bar.setHidden_(true); m.fire(m.bar.name,'setHidden:',m.bar,true);
+    const cc=m.make('CCUIStatusBar',[0,0,402,110],m.win);
+    const bar=m.make(m.bar.name,m.bar.frame(),cc);
+    const fg=m.make(m.foreground.name,bar.bounds(),bar);
+    const cell=m.make(m.cell.name,shift==null?[0,0,0,0]:[276+shift,25,19,15],fg);
+    const wifi=m.make(m.wifi.name,[302,25,18,15],fg);
+    const battery=m.make(m.battery.name,[341,26,26,13],fg);
+    battery.chargePercent=m.battery.chargePercent;
+    Object.assign(bar,{foregroundView:()=>fg,currentData:m.bar.currentData});
+    m.fire(bar.name,'didMoveToWindow',bar);
+    const root=bar.viewWithTag_(73812041);
+    const left=()=>root.convertRect_toView_(root.bounds(),bar)[0];
+    assert.equal(left(),initial);
+    bar.setFrame_([0,0,402.5,59]);
+    m.fire(bar.name,'updateWithData:',bar,bar.currentData());
+    assert.equal(left(),initial);
+    m.tick(shift==null?250:16);
+    assert.equal(left(),initial);
+    cell.setFrame_([276,25,19,15]); m.fire(bar.name,'layoutSubviews',bar);
+    m.tick(400);
+    assert.equal(left(),initial);
+    assert.ok(cell.isHidden() && wifi.isHidden() && battery.isHidden());
+    assert.equal(m.timers.size,0);
+  }
+});
+test('a covered signal group cannot drag the incoming capsule sideways at crossfade',()=>{
+  for(const design of ['Duo','Duo Filled']) {
+    const m=boot({...defaults,design},undefined,onMobile);
+    const c=controlRow(m,{wide:true}), e=controlRow(m,{wide:true}), cc=c.cc;
+    let mix=.1;
+    cc.expandedStatusBar=()=>e.bar;
+    cc.compactTrailingAlpha=()=>1-mix;
+    cc.expandedTrailingAlpha=()=>mix;
+    cc.addSubview_(e.bar);
+    m.fire(e.bar.name,'didMoveToWindow',e.bar);
+    m.tick(30000);
+    assert.ok(!c.root().isHidden() && e.root().isHidden());
+    e.group.setFrame_([294,21,110,20]);
+    mix=.65; m.fire(cc.name,'setExpandedTrailingAlpha:',cc,mix);
+    assert.ok(c.root().isHidden() && !e.root().isHidden());
+    assert.equal(e.left(),302);
+    e.update(); m.tick(32);
+    assert.equal(e.left(),302);
+    e.group.setFrame_([276,21,110,20]); e.layout(); m.tick(300);
+    assert.equal(e.left(),302);
+    e.group.setFrame_([286,21,110,20]); e.update();
+    assert.equal(e.left(),312);
+    assert.equal(m.timers.size,0);
+  }
+});
+test('Control Center picks up a bar moved inside its window without a window callback',()=>{
+  const m=boot(defaults,undefined,onMobile);
+  const x=pullDown(m), cc=m.make('CCUIStatusBar',[0,0,402,130],m.win);
+  const wrapper=m.make('UIView',x.bar.bounds(),m.win);
+  wrapper.addSubview_(x.bar);
+  m.fire(x.bar.name,'didMoveToWindow',x.bar);
+  const initial=x.root().convertRect_toView_(x.root().bounds(),x.bar)[0];
+  cc.addSubview_(wrapper);
+  m.fire(cc.name,'layoutSubviews',cc);
+  assert.ok(x.root().superview()===x.bar);
+  x.cell.setFrame_([0,0,0,0]); x.update();
+  m.tick(250);
+  assert.equal(x.root().convertRect_toView_(x.root().bounds(),x.bar)[0],initial);
+  const writes=m.writes.length, scans=m.scans.length;
+  for(let i=0;i<120;i++) m.fire(cc.name,'layoutSubviews',cc);
+  assert.equal(m.writes.length,writes);
+  assert.equal(m.scans.length,scans);
+  assert.equal(m.timers.size,0);
+  m.win.addSubview_(wrapper); m.fire(cc.name,'layoutSubviews',cc);
+  x.cell.setFrame_(m.cell.frame()); x.update();
+  assert.ok(x.root().superview()===x.group);
 });
 test('percentage and network suppression is scoped and immediate after a visibility reset',()=>{
   const m=boot({},undefined,onMobile), x=pullDown(m);
