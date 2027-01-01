@@ -1,7 +1,7 @@
 {
   "id": "io.github.strezzy.pulse",
   "name": "Pulse (ALPHA)",
-  "version": "0.1.5",
+  "version": "0.1.6",
   "author": "Strezzy",
   "section": "Animations",
   "description": "ALPHA - untested on device. App color presets with a cool white fallback for other apps and optional repeated hops.",
@@ -40,7 +40,16 @@
         "Classic",
         "Rubber"
       ],
-      "default": "Classic"
+      "default": "Rubber"
+    },
+    {
+      "key": "height",
+      "kind": "slider",
+      "title": "Bounce Height (%)",
+      "min": 50,
+      "max": 200,
+      "step": 5,
+      "default": 100
     },
     {
       "key": "strength",
