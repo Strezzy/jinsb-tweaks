@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Drift 0.1.6 · Strezzy
+// Drift 0.1.7 · Strezzy
 (() => {
   const rnd = Math.random, V = cls("UIView"), C = cls("UIColor");
   const styles = {
@@ -159,28 +159,28 @@
       function powder(strip,width,widget) {
         const depth = (1.4+4.3*density/100)*clamp("powderDepth",50,125,100)/100*Math.min(1,width/50);
         const radius = shoulder(width,widget);
-        const inset = radius*(0.21+0.09*rnd());
+        // Measure the curve at each grain center. Keep the diameter independent
+        // of horizontal spacing so even the last grain is a circle.
+        const inset = radius*(0.32+0.08*rnd());
         const span = width-2*inset;
-        const count = widget ? Math.min(34,Math.ceil(span/6)) : 16;
-        const pitch = span/count;
+        const count = Math.min(widget?64:28,Math.max(16,Math.ceil(span/(depth*0.53))));
         const split = Math.floor(count*(0.36+0.28*rnd()));
         const duration = clamp("buildSeconds",2,20,6)*(0.83+0.28*rnd());
-        const white = C.whiteColor(), ice = C.colorWithRed_green_blue_alpha_(0.89,0.94,1,0.86);
+        const white = C.whiteColor(), ice = C.colorWithRed_green_blue_alpha_(0.91,0.96,1,0.83);
         const wind = rnd()*6.28;
         for (let i=0;i<count;i++) {
-          const side = i<split ? -1 : 1;
-          const x = inset+(i+0.5+side*0.26+0.12*(rnd()-0.5))*pitch;
+          const u = (i+0.5+0.23*(rnd()-0.5))/count;
+          const x = inset+span*(u-0.052*Math.sin(2*Math.PI*u));
           const edge = Math.min(1,Math.min(x,width-x)/radius);
-          const nearGap = i===split || i===split-1;
-          const height = depth*(0.72+0.18*Math.sin(wind+i*1.45)+0.32*rnd())*
-            (0.38+0.62*edge)*(nearGap ? 0.72 : 1);
-          const w = Math.min(2*Math.min(x,width-x)-0.5,pitch*(nearGap ? 0.95 : 1.48+0.5*rnd()));
-          const y = 8+rim(width,widget,x)-height*(0.72+0.17*rnd());
+          const crest = 0.94+0.14*Math.sin(wind+i*0.83)+0.27*(rnd()-0.5);
+          const size = Math.min(2*Math.min(x,width-x)-1,
+            depth*crest*(0.36+0.64*edge)*(i===split?0.45:1));
+          const y = 8+rim(width,widget,x)-size*(0.60+0.18*rnd());
           const grain = V.new();
-          grain.setFrame_([x-w/2,y,w,height]);
+          grain.setFrame_([x-size/2,y,size,size]);
           grain.setBackgroundColor_(edge<0.65 || rnd()<0.15 ? ice : white);
           const layer = grain.layer();
-          layer.setCornerRadius_(Math.min(w,height)*0.49);
+          layer.setCornerRadius_(size/2);
           const a = cls("CAKeyframeAnimation").animationWithKeyPath_("transform.scale");
           // Start in separate patches, then fill toward the corners.
           const delay = Math.floor(4*rnd()+2*(1-edge));
