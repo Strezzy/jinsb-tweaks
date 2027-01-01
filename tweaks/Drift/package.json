@@ -1,0 +1,74 @@
+{
+  "id": "io.github.strezzy.drift",
+  "name": "Drift",
+  "version": "0.1.0",
+  "author": "Strezzy",
+  "description": "Seasonal Home Screen particles with optional fading icon deposits. Experimental.",
+  "section": "Animations",
+  "prefs": [
+    {
+      "key": "effect",
+      "kind": "choice",
+      "title": "Effect",
+      "options": [
+        "Snow",
+        "Leaves",
+        "Cherry blossoms",
+        "Embers",
+        "Fireflies"
+      ],
+      "default": "Snow"
+    },
+    {
+      "key": "plane",
+      "kind": "choice",
+      "title": "Placement",
+      "options": [
+        "Behind icons",
+        "In front",
+        "Collect on icons"
+      ],
+      "default": "Behind icons"
+    },
+    {
+      "title": "Density",
+      "key": "count",
+      "kind": "slider",
+      "min": 8,
+      "max": 48,
+      "step": 4,
+      "default": 24
+    },
+    {
+      "title": "Speed (%)",
+      "key": "speed",
+      "kind": "slider",
+      "min": 40,
+      "max": 200,
+      "step": 10,
+      "default": 100
+    },
+    {
+      "title": "Sway (%)",
+      "key": "sway",
+      "kind": "slider",
+      "min": 0,
+      "max": 200,
+      "step": 10,
+      "default": 100
+    },
+    {
+      "title": "Fade (seconds)",
+      "key": "fade",
+      "kind": "slider",
+      "min": 1,
+      "max": 10,
+      "step": 1,
+      "default": 4
+    },
+    {
+      "kind": "note",
+      "title": "Collect adds simulated landings on supported icons. If unavailable, particles fall in front. Turn off other particle tweaks first."
+    }
+  ]
+}
