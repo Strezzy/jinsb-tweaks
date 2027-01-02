@@ -618,14 +618,20 @@ function checkBubble(entry, cut, reverse=false, jelly=true) {
   const [x,y,w,h] = view.frame();
   const xs = track(entry,'position.x'), ys = track(entry,'position.y');
   const sx = track(entry,'transform.scale.x'), sy = track(entry,'transform.scale.y');
+  const roll = track(entry,'transform.rotation.z');
   assert.deepEqual(xs.times, sx.times);
   assert.deepEqual(ys.times, sy.times);
+  assert.deepEqual(xs.times, ys.times);
+  if (roll) assert.deepEqual(roll.times,xs.times);
   const widths = sx.values.map(n=>n*w), heights = sy.values.map(n=>n*h);
   assert.equal(y,cut[1]);
   assert.ok(w>cut[2] && h>cut[3]);
   for (let i=0;i<ys.times.length;i++) {
-    close(ys.values[i]-heights[i]/2, cut[1]);
-    assert.ok(xs.values[i]-widths[i]/2 >= -0.01);
+    // Rotate the offset from layer center to the middle of its top edge.
+    const angle = roll?.values[i] ?? 0;
+    close(ys.values[i]-Math.cos(angle)*heights[i]/2, cut[1]);
+    if (cut[0]+cut[2]/2 === x+w/2) close(xs.values[i]+Math.sin(angle)*heights[i]/2, x+w/2);
+    assert.ok(xs.values[i]-widths[i]/2 >= -.01);
     assert.ok(widths[i] >= cut[2]-.01 && heights[i] >= cut[3]-.01);
   }
   const small = reverse?-1:0, big = reverse?0:-1;
@@ -636,11 +642,12 @@ function checkBubble(entry, cut, reverse=false, jelly=true) {
   close(widths.at(big),w);
   close(heights.at(big),h);
   if (!reverse && jelly) {
-    // A widening black pill leads the vertical stretch and two rebounds.
-    assert.ok(widths[2] > cut[2]+(w-cut[2])*.5);
-    assert.ok(heights[2] < cut[3]+(h-cut[3])*.15);
-    assert.ok(heights[4]>h && heights[5]<h && heights[6]>h && heights[7]<h);
-    assert.ok(widths[4]>w && widths[5]<w && widths[6]>w);
+    assert.equal(entry.animation.duration,classicDrops.Jelly[0]);
+    assert.ok(roll);
+    close(roll.values[0],0);
+    close(roll.values.at(-1),0);
+  } else {
+    assert.equal(roll,undefined);
   }
 }
 
@@ -650,6 +657,114 @@ const classicDrops = {
   Jelly: [1.18, [-108,-94,-47,15,33,16,-5,-10,-3,6,8,3,-2,-3,0,2,1,0,-.5,0,0]]
 };
 const tracksOf = entry => entry.animation.tracks.map(t => [t.path,t.values,t.times,t.duration]);
+
+// Sample the linear segments between Core Animation keyframes as well as the knots.
+function sampleTrack({values,times,duration}, seconds) {
+  const progress = seconds/duration;
+  const i = times.findIndex(t => t >= progress);
+  if (i < 0) return values.at(-1);
+  if (i === 0) return values[0];
+  const f = (progress-times[i-1])/(times[i]-times[i-1]);
+  return values[i-1]+f*(values[i]-values[i-1]);
+}
+
+test('Island Jelly alternates stretch, squash and roll before settling', () => {
+  const p=phone(), b=p.banner();
+  b.show();
+  const [entry]=motion(p);
+  const sx=track(entry,'transform.scale.x'), sy=track(entry,'transform.scale.y');
+  const roll=track(entry,'transform.rotation.z');
+  assert.ok(Math.max(...roll.values)>.025 && Math.min(...roll.values)<-.025);
+  // Count opposing width and height changes, ignoring near-neutral frames.
+  const beats=[];
+  for (const [i,y] of sy.values.entries()) {
+    const x=sx.values[i];
+    const beat = y>1.02 && x<.995 ? 1 : y<.98 && x>1.002 ? -1 : 0;
+    if (beat && beat!==beats.at(-1)) beats.push(beat);
+  }
+  assert.ok(beats.length>=4);
+  const swings=roll.values.filter(n=>Math.abs(n)>.004);
+  assert.ok(swings.filter((n,i)=>i && n*swings[i-1]<0).length>=3);
+  for (const t of [sx,sy,roll]) {
+    const center=t===roll ? 0 : 1;
+    close(t.values.at(-1),center);
+    assert.ok(Math.abs(t.values.at(-2)-center)<.04);
+  }
+  p.tick(1.21);
+  assert.equal(b.root.layer().animations.size,0);
+  b.hide();
+  restored(b);
+  idle(p);
+});
+
+test('rotated Island Jelly stays on screen at 120 Hz across banner sizes', () => {
+  for (const width of [393,402,430]) for (const height of [74,180]) {
+    const cut=[(width-126)/2,11,126,37];
+    const p=phone({width,cut}), b=p.banner({frame:[12,58,width-24,height]});
+    b.show();
+    const [entry]=motion(p);
+    checkBubble(entry,cut);
+    const [,,w,h]=entry.layer.view.frame();
+    for (let i=0;i/120<=entry.animation.duration;i++) {
+      const at = path => sampleTrack(track(entry,path),i/120);
+      const x=at('position.x'), y=at('position.y'), roll=at('transform.rotation.z');
+      const a=at('transform.scale.x')*w/2, d=at('transform.scale.y')*h/2;
+      const sin=Math.abs(Math.sin(roll)), cos=Math.cos(roll);
+      const halfWidth=a*cos+d*sin, halfHeight=d*cos+a*sin;
+      assert.ok(Math.abs(x+d*Math.sin(roll)-width/2)<.5, 'horizontal anchor drift at frame '+i);
+      assert.ok(Math.abs(y-d*cos-cut[1])<.5, 'vertical anchor drift at frame '+i);
+      assert.ok(x-halfWidth>=-.01 && x+halfWidth<=width+.01, 'horizontal overflow at frame '+i);
+      assert.ok(y-halfHeight>=-.01 && y+halfHeight<=p.win.bounds()[3], 'vertical overflow at frame '+i);
+    }
+    b.hide();
+    idle(p);
+  }
+});
+
+test('Island Jelly reveals moving content on the original schedule, before the bounce ends', () => {
+  const p=phone(), b=p.banner();
+  b.show();
+  const [entry]=motion(p), [reveal]=motion(p,'reveal');
+  const opacity=track(reveal,'opacity');
+  assert.equal(reveal.at,entry.at);
+  assert.equal(reveal.animation.duration,entry.animation.duration);
+  for (const key of ['times','values']) {
+    assert.deepEqual(track(reveal,'transform.rotation.z')[key],track(entry,'transform.rotation.z')[key]);
+  }
+  close(sampleTrack(opacity,.28),0);
+  assert.ok(sampleTrack(opacity,.38)>.4);
+  close(sampleTrack(opacity,.47),1);
+  for (const name of ['scale.x','scale.y','translation.x','translation.y','rotation.z']) {
+    const t=track(reveal,'transform.'+name);
+    const neutral=name.startsWith('scale') ? 1 : 0;
+    assert.ok(t.values.every(Number.isFinite));
+    assert.ok(t.values.some((n,i)=>t.times[i]*t.duration>.47 && Math.abs(n-neutral)>.001),name);
+    close(t.values.at(-1),neutral);
+  }
+  p.tick(.52);
+  b.hide();
+  assert.equal(track(motion(p,'leave')[0],'opacity').values[0],1);
+  restored(b);
+  idle(p);
+});
+
+test('tapping during the Jelly wobble expands immediately and clears transient motion', () => {
+  const p=phone(), b=p.banner();
+  b.vc._updatePreferredContentSize=()=>b.platter.setFrame_([0,0,378,174]);
+  b.show();
+  p.tick(.52);
+  b.fire('_handleTapOnView:',b.look);
+  assert.equal(taps(b).length,0);
+  const [entry]=motion(p);
+  assert.equal(b.root.layer().animations.size,0);
+  assert.equal(entry.layer.animations.size,0);
+  assert.deepEqual(entry.layer.view.frame(),[12,11,378,225]);
+  p.tick(1);
+  assert.equal(motion(p).length,1);
+  b.hide();
+  restored(b);
+  idle(p);
+});
 
 for (const settings of combinations) {
   const {island, animation} = settings;
@@ -693,6 +808,7 @@ for (const settings of combinations) {
     }
     restored(b);
     assert.deepEqual(motion(live).map(tracksOf),motion(sample).map(tracksOf));
+    assert.deepEqual(motion(live,'reveal').map(tracksOf),motion(sample,'reveal').map(tracksOf));
     for (const name of ['translation.y','scale.x','scale.y','rotation.z']) {
       const data = p => motion(p,name).map(({animation:a}) => [a.path,a.duration,a.values]);
       assert.deepEqual(data(live),data(sample));
@@ -732,9 +848,10 @@ test('real and synthetic bubbles expand around the cutout and contract along the
       assert.deepEqual(fade.values.slice(0,2),[0,0]);
       assert.ok(fade.times[1]*fade.duration >= .25);
       assert.equal(fade.values.at(-1),1);
-      p.tick(1);
+      const settled = entry.animation.duration + .05;
+      p.tick(settled);
       if (p===live) b.hide();
-      else p.tick(1.4);
+      else p.tick(2.4-settled);
       assert.equal(motion(p).length,2);
       checkBubble(motion(p)[1],cut,true);
       idle(p);
@@ -761,7 +878,7 @@ test('the native slide stays concealed even with an initial thumbnail or negativ
     b.fire('viewDidAppear:',true);
     assert.ok(b.material.isHidden() && b.platter.isBackgroundHidden());
     assert.equal(motion(p).length,1);
-    p.tick(1);
+    p.tick(motion(p)[0].animation.duration + .05);
     assert.deepEqual(motion(p)[0].layer.view.frame(),[12,11,378,131]);
     b.hide();
     restored(b);
@@ -841,7 +958,7 @@ test('interruption before content reveal cannot flash notification text', () => 
 test('changing presentation, animation or height on an existing notification never replays the entrance', () => {
   const p=phone(), b=p.banner();
   b.show();
-  p.tick(.85);
+  p.tick(motion(p)[0].animation.duration+.05);
   b.platter.setFrame_([0,0,378,174]);
   b.fire('viewDidLayoutSubviews');
   assert.deepEqual(motion(p)[0].layer.view.frame(),[12,11,378,225]);
@@ -975,7 +1092,6 @@ test('legacy animation settings cannot override either new control',()=>{
   const q=phone({style:'Dynamic Island',island:undefined,animation:undefined}), c=q.banner();
   c.show();
   checkBubble(motion(q)[0],[138,11,126,37]);
-  assert.equal(motion(q)[0].animation.duration,.76);
   c.hide();
   idle(q);
 });
@@ -992,4 +1108,30 @@ test('changing either control during a preview cancels its old exit and shard pr
   assert.equal(p.windows.at(-1).isHidden(),true);
   idle(p);
   assert.equal(shards(p).length,0);
+});
+
+test('swiping during Island Jelly unwinds the current tilt without snapping to full size', () => {
+  const p=phone(), b=p.banner();
+  b.show();
+  p.tick(.354);
+  const [opening]=motion(p);
+  const at=name=>sampleTrack(track(opening,name),.354);
+  const angle=at('transform.rotation.z'), c=Math.cos(angle), s=Math.sin(angle);
+  const sx=at('transform.scale.x'), sy=at('transform.scale.y');
+  const [,,w,h]=opening.layer.view.frame();
+  const bw=w*sx*c+h*sy*Math.abs(s), bh=h*sy*c+w*sx*Math.abs(s);
+  opening.layer.presentationLayer=()=>object({
+    frame:()=>[at('position.x')-bw/2,at('position.y')-bh/2,bw,bh],
+    affineTransform:()=>[c*sx,s*sx,-s*sy,c*sy,0,0]
+  });
+  b.hide();
+  const closing=motion(p)[1];
+  const roll=track(closing,'transform.rotation.z');
+  close(roll.values[0],angle);
+  close(roll.values.at(-1),0);
+  for(const axis of ['x','y'])close(track(closing,'position.'+axis).values[0],at('position.'+axis));
+  close(closing.layer.view.frame()[2],w*sx);
+  close(closing.layer.view.frame()[3],h*sy);
+  restored(b);
+  idle(p);
 });

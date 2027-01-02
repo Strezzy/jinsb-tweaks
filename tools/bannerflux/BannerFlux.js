@@ -1,4 +1,4 @@
-// Banner Flux 0.1.9 • Strezzy / JinSB
+// Banner Flux 0.1.10 • Strezzy / JinSB
 // SPDX-License-Identifier: GPL-3.0-only
 // Only decorates an existing, visible banner. iOS owns all notification data,
 // delivery, dismissal, gestures and navigation. The preview uses synthetic text.
@@ -29,7 +29,7 @@ function asleep(){
   return !!(read(mgr,'isUILocked') || read(mgr,'isLockScreenVisible') || on===false || on===0);
 }
 // New keys keep a saved 0.1.8 "Dynamic Island" out of the animation menu.
-// Missing preferences reproduce the working 0.1.8 Island entrance.
+// Missing preferences select Dynamic Island with Jelly.
 function fromIsland(){
   const value=pref('island');
   return value==null || !!value;
@@ -38,20 +38,28 @@ function animation(){
   const value=pref('animation');
   return value==='Soft Bounce'||value==='Glass Pill'?value:'Jelly';
 }
+// Both Jelly entrances use the same compression, recoil and alternating roll.
+// Only the classic banner translates down from above the screen.
+const jelly={
+  duration:1.18,
+  width:[.48,.54,.67,.86,1.035,.99,.86,.82,.93,1.025,.99,.91,.94,1.015,.99,.965,.995,1.006,.994,1,1],
+  height:[.61,.95,1.38,1.2,.68,.78,1.14,1.26,1.09,.83,.88,1.1,1.14,.99,.91,.98,1.06,1.01,.97,1,1],
+  roll:[0,.018,.045,.052,.012,-.054,-.062,-.016,.036,.045,.012,-.027,-.03,-.005,.018,.015,-.004,-.01,.001,.004,0]
+};
 function animate(view,mode) {
-  const jelly=mode==="Jelly", glass=mode==="Glass Pill";
-  const duration=jelly?1.18:glass ? .74:.68;
+  const glass=mode==="Glass Pill";
+  const duration=mode==="Jelly"?jelly.duration:glass ? .74:.68;
   function track(path,values) {
     const a=cls("CAKeyframeAnimation").animationWithKeyPath_("transform."+path);
     a.setValues_(values);
     a.setDuration_(duration);
     view.layer().addAnimation_forKey_(a,"bannerflux."+path);
   }
-  if(jelly){
+  if(mode==="Jelly"){
     track("translation.y",[-108,-94,-47,15,33,16,-5,-10,-3,6,8,3,-2,-3,0,2,1,0,-.5,0,0]);
-    track("scale.x",[.48,.54,.67,.86,1.035,.99,.86,.82,.93,1.025,.99,.91,.94,1.015,.99,.965,.995,1.006,.994,1,1]);
-    track("scale.y",[.61,.95,1.38,1.2,.68,.78,1.14,1.26,1.09,.83,.88,1.1,1.14,.99,.91,.98,1.06,1.01,.97,1,1]);
-    track("rotation.z",[0,.018,.045,.052,.012,-.054,-.062,-.016,.036,.045,.012,-.027,-.03,-.005,.018,.015,-.004,-.01,.001,.004,0]);
+    track("scale.x",jelly.width);
+    track("scale.y",jelly.height);
+    track("rotation.z",jelly.roll);
   } else if(glass){
     track("translation.y",[-72,-69,-49,-10,21,25,9,-6,-7,-1,4,2,-1,0,0]);
     track("scale.x",[.31,.26,.35,.68,1.036,.99,.88,.91,1.012,1.018,.976,.99,1.006,1,1]);
@@ -166,11 +174,8 @@ function island(win){
      r[3]<15||r[3]>60||Math.abs(r[0]+r[2]/2-b[2]/2)>10)return null;
   return r;
 }
-// The stationary black center and the expanding surface share a window-space
-// coordinate system. Only the glass changes size. The text never scales.
+// The stationary black center and the expanding surface share window coordinates.
 const closeTime=.44;
-// Keep the original Island motion as Jelly. Each profile starts at the same
-// cutout and reaches the same resting frame, without translating the text.
 const entrances={
   'Soft Bounce':{
     duration:.68,
@@ -182,11 +187,7 @@ const entrances={
     wide:[0,.35,.88,1.018,.91,1.035,.96,1.015,.993,1,1],
     tall:[0,.005,.048,.34,1.115,.91,1.038,.984,1.006,1,1]
   },
-  Jelly:{
-    duration:.76,
-    wide:[0,.24,.69,.98,1.03,.91,1.026,.967,1.012,.995,1],
-    tall:[0,.008,.09,.54,1.16,.86,1.077,.961,1.021,.994,1]
-  }
+  Jelly:{duration:jelly.duration,revealTime:.76}
 };
 function core(parent,cut) {
   const v=box(cut);
@@ -198,10 +199,17 @@ function core(parent,cut) {
 function bubbleFrame(cut,frame) {
   return [frame[0],cut[1],frame[2],frame[1]+frame[3]-cut[1]];
 }
-function morph(v,f,cut,mode,reverse=false,shade=0) {
+function iris(v,f,duration,opacity,phase){
+  const dark=box([0,0,f[2],f[3]]);
+  dark.setAutoresizingMask_(18);
+  dark.setBackgroundColor_(C.blackColor());dark.layer().setOpacity_(0);
+  v.addSubview_(dark);
+  keys(dark,'iris',duration,[['opacity',opacity,phase]]);
+  return dark;
+}
+function morph(v,f,cut,mode,reverse=false,shade=0,tilt=0) {
   const profile=entrances[mode], duration=reverse?closeTime:profile.duration;
-  // Width leads. The bottom stretches, squashes and rebounds while the top
-  // edge remains exactly level with the cutout. Never stretch past the bezel.
+  // The top midpoint stays at the cutout even when unwinding a tilt.
   const phase=reverse ? [0,.10,.24,.42,.62,.78,.91,1]
                       : [0,.08,.18,.28,.39,.51,.62,.72,.82,.91,1];
   const wide=reverse ? [1,.985,1.018,.86,.55,.22,.04,0] : profile.wide;
@@ -211,27 +219,79 @@ function morph(v,f,cut,mode,reverse=false,shade=0) {
   const widths=wide.map(p=>Math.min(maxWidth/f[2],sx+(1-sx)*p));
   const heights=tall.map(p=>sy+(1-sy)*p);
   const mid=cut[0]+cut[2]/2, center=f[0]+f[2]/2;
-  const dark=box([0,0,f[2],f[3]]);
-  dark.setAutoresizingMask_(18);
-  dark.setBackgroundColor_(C.blackColor());dark.layer().setOpacity_(0);
-  v.addSubview_(dark);
-  keys(dark,'iris',duration,[['opacity',reverse?[shade,shade,Math.max(shade,.28),Math.max(shade,.78),1,1,1,1]:
-    [1,1,.93,.54,.13,.02,0,0,0,0,0],phase]]);
-  // Animate center and size together. At every interpolated instant,
-  // position.y - height/2 = cut[1], even through the jelly overshoots.
+  const dark=iris(v,f,duration,reverse?[shade,shade,Math.max(shade,.28),Math.max(shade,.78),1,1,1,1]:
+    [1,1,.93,.54,.13,.02,0,0,0,0,0],phase);
+  const px=wide.map(p=>mid+(center-mid)*Math.min(1,p));
+  const py=heights.map(s=>cut[1]+f[3]*s*.5);
   const tracks=[
-    ['position.x',wide.map(p=>mid+(center-mid)*Math.min(1,p)),phase],
-    ['position.y',heights.map(s=>cut[1]+f[3]*s*.5),phase],
+    ['position.x',px,phase],['position.y',py,phase],
     ['transform.scale.x',widths,phase],['transform.scale.y',heights,phase],
     ['cornerRadius',tall.map(p=>f[3]/2+(edge-f[3]/2)*Math.min(1,p)),phase]
   ];
+  if(tilt){
+    const turn=[tilt,.73*tilt,.22*tilt,0,0,0,0,0];
+    for(let i=0;i<3;i++){
+      const half=f[3]*heights[i]/2;
+      px[i]-=Math.sin(turn[i])*half;
+      py[i]=cut[1]+Math.cos(turn[i])*half;
+    }
+    tracks.push(['transform.rotation.z',turn,phase]);
+  }
   if(reverse)tracks.push(['opacity',[1,1,0],[0,.97,1]]);
   keys(v,'island',duration,tracks);
   if(reverse)v.layer().setOpacity_(0);
   return dark;
 }
-function reveal(v,mode) {
-  keys(v,'reveal',entrances[mode].duration,[['opacity',[0,0,.52,1,1],[0,.38,.49,.61,1]]]);
+function jellyPop(v,f,cut,letters){
+  const [left,,w,h]=f, [x,top,cw,ch]=cut;
+  const center=left+w/2, origin=x+cw/2, edge=Number(v.layer().cornerRadius());
+  const phase=[], px=[], py=[], sx=[], sy=[], roll=[], radius=[];
+  const dx=[], dy=[], textX=[], textY=[];
+  // Rotate around the top midpoint instead of the layer center. Compensating
+  // in position keeps the glass attached without changing UIKit's anchorPoint.
+  function frame(time,pivot,width,height,angle,r){
+    const limit=Math.min(2*(top-1)/w,8/height);
+    const a=Math.max(-limit,Math.min(limit,angle)), sin=Math.sin(a), cos=Math.cos(a);
+    const room=center-Math.abs(pivot-center)-Math.abs(sin)*height;
+    width=Math.max(cw,Math.min(width,2*room));
+    phase.push(time);roll.push(a);radius.push(r);
+    px.push(pivot-sin*height/2);py.push(top+cos*height/2);
+    sx.push(width/w);sy.push(height/h);
+    // The icon and text ride the lower half of the bubble, with less vertical
+    // distortion than the glass. The native view's model frame stays untouched.
+    const depth=(height+ch)/2;
+    dx.push(pivot-center-sin*depth);dy.push(cos*depth-(h+ch)/2);
+    textX.push(Math.min(1.015,width/w));textY.push(1+.48*(height/h-1));
+  }
+  // Spread out of the measured cutout first. Then use Classic's impact,
+  // squash and diminishing left/right rebounds instead of a vertical drop.
+  for(const [time,across,down] of [[0,0,0],[.04,.25,.008],[.08,.67,.09],[.114,.73,.68]]){
+    frame(time,origin+(center-origin)*across,cw+(w-cw)*across,ch+(h-ch)*down,
+      .036*down,h/2+(edge-h/2)*down);
+  }
+  const travel=Math.min(100,h-ch);
+  for(let i=3;i<jelly.width.length;i++){
+    const stretch=i===3?jelly.height[2]:jelly.height[i];
+    frame(i/(jelly.width.length-1),center,w*jelly.width[i],
+      h+travel*(stretch-1),jelly.roll[i],edge);
+  }
+  const turn=['transform.rotation.z',roll,phase];
+  letters.push(['transform.translation.x',dx,phase],['transform.translation.y',dy,phase],
+    ['transform.scale.x',textX,phase],['transform.scale.y',textY,phase],turn);
+  keys(v,'island',jelly.duration,[
+    ['position.x',px,phase],['position.y',py,phase],
+    ['transform.scale.x',sx,phase],['transform.scale.y',sy,phase],turn,
+    ['cornerRadius',radius,phase]
+  ]);
+  return iris(v,f,jelly.duration,[1,1,.9,.5,.14,0,0],[0,.04,.08,.135,.20,.29,1]);
+}
+function openIsland(v,f,cut,mode,content) {
+  // Keep the original text reveal time even while Jelly continues to wobble.
+  const {duration,revealTime=duration}=entrances[mode], ramp=revealTime/duration;
+  const letters=[['opacity',[0,0,.52,1,1],[0,.38*ramp,.49*ramp,.61*ramp,1]]];
+  const dark=mode==='Jelly'?jellyPop(v,f,cut,letters):morph(v,f,cut,mode);
+  keys(content,'reveal',duration,letters);
+  return dark;
 }
 
 // JinSB can retain each unique whenGone target until the host goes away.
@@ -649,8 +709,7 @@ function show(vc,early){
     background(item,frame);
     if(frame && animateNow){
       item.openedAt=Date.now();
-      item.iris=morph(item.shell,frame,cut,mode);
-      reveal(root,mode);
+      item.iris=openIsland(item.shell,frame,cut,mode,root);
       const token=item.token;
       after(entrances[mode].duration+.02,()=>guard(()=>{
         const live=records.find(r=>r.token===token);
@@ -678,7 +737,21 @@ function leave(vc){
   if(!same(read(look,'window'),win)||asleep()||look.isHidden())return;
   // When interrupted, retract from the actual presentation, not the full
   // model size behind it. Only read our own layers.
-  const shown=item.iris && read(read(shell.layer(),'presentationLayer'),'frame');
+  const surface=item.iris && read(shell.layer(),'presentationLayer');
+  let shown=read(surface,'frame'), tilt=0;
+  // A tilted layer's frame is its bounding rectangle, not its glass size.
+  // Recover the unrotated dimensions so a swipe continues the current pose.
+  if(mode==='Jelly' && item.cut && rect(shown)){
+    const m=read(surface,'affineTransform');
+    if(Array.isArray(m) && m.length===6 && m.every(Number.isFinite)){
+      const b=shell.bounds(), w=b[2]*Math.hypot(m[0],m[1]), h=b[3]*Math.hypot(m[2],m[3]);
+      const angle=Math.atan2(m[1],m[0]);
+      if(Math.abs(angle)<.07 && w>=item.cut[2] && h>=item.cut[3]){
+        const pivot=shown[0]+shown[2]/2+Math.sin(angle)*h/2;
+        shown=[pivot-w/2,item.cut[1],w,h];tilt=angle;
+      }
+    }
+  }
   const shade=item.iris && read(read(item.iris.layer(),'presentationLayer'),'opacity');
   endEntrance(item);
   let o;
@@ -705,10 +778,11 @@ function leave(vc){
         shell.setFrame_(shown);
         shell.layer().setCornerRadius_(Math.min(shown[3]/2,item.radius));
       }
-      morph(shell,shell.frame(),item.cut,mode,true,Number.isFinite(shade)?shade:0);
+      morph(shell,shell.frame(),item.cut,mode,true,Number.isFinite(shade)?shade:0,tilt);
     }
     // A notification dismissed before its text appeared must not flash on exit.
-    const visible=item.openedAt==null || (Date.now()-item.openedAt)/1000>=entrances[mode].duration*.61;
+    const {duration,revealTime=duration}=entrances[mode];
+    const visible=item.openedAt==null || (Date.now()-item.openedAt)/1000>=revealTime*.61;
     keys(root,'leave',.76,[['opacity',[visible?1:0,0,0],[0,glass ? .065 : .13,1]]]);
     item.returning=true;
     after(glass?1.72:closeTime+.02,()=>disposeFx(o));
@@ -787,8 +861,7 @@ function preview(){
     if(cut){
       core(o.root,cut);
       o.root.addSubview_(lines);
-      morph(card,frame,cut,mode);
-      reveal(lines,mode);
+      openIsland(card,frame,cut,mode,lines);
     }else if(!anchored)animate(card,mode);
     else keys(card,'arrive',.22,[['opacity',[0,1]]]);
     if(mode==='Glass Pill')prepare(o,frame,radius,rgb);
