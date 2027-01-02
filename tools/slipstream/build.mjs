@@ -10,7 +10,8 @@ const source = '../../repo.json';
 const feed = JSON.parse(read(source));
 const entry = JSON.parse(read('package.json'));
 assert.equal(entry.id, 'io.github.strezzy.slipstream');
-assert.equal(entry.section, 'Work in Progress, Don’t Download');
+assert.equal(entry.name, 'Slipstream');
+assert.equal(entry.section, 'Animations');
 const keys = new Set();
 for (const item of entry.prefs) {
   assert.ok(item.title);

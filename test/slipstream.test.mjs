@@ -161,7 +161,8 @@ const drag='scrollViewDidEndDragging:willDecelerate:';
 const coast='scrollViewWillBeginDecelerating:';
 const release=b=>b.fire(drag,b.scroll,true);
 const cover='slipstream.cover';
-const names=['Glitch','Genie','Pixels','Fold','Vortex','Noodles','Liquid','Ink','Burn','Shatter','Smoke'];
+const scenes=['Chomp','Cardistry','Air Mail','Unzip','Abduction'];
+const names=['Glitch','Genie','Pixels','Fold','Vortex','Noodles','Liquid','Ink','Burn','Shatter','Smoke',...scenes];
 const groups=(p,id)=>p.animations.filter(a=>a.key==='slipstream.'+id);
 const key=(a,k)=>a.animation.tracks.find(t=>t.path===k);
 const approx=(a,b)=>assert.ok(Math.abs(a-b)<1e-6,a+' != '+b);
@@ -180,10 +181,11 @@ function clean(p){
   }
 }
 
-test('beta is a self-contained WIP package with its own ID and icon',()=>{
+test('Slipstream upgrades the same package in Animations with its own ID and icon',()=>{
   assert.equal(feed.packages.filter(p=>p.id===pkg.id).length,1);
-  assert.equal(pkg.section,'Work in Progress, Don’t Download');
-  assert.equal(pkg.name,'Slipstream (Beta)');
+  assert.equal(pkg.section,'Animations');
+  assert.equal(pkg.name,'Slipstream');
+  assert.match(pkg.version,/^1\.[0-9]+\.[0-9]+$/);
   assert.deepEqual(pkg.prefs.find(p=>p.key==='animation').options,[...names,'Random','Pick in Switcher']);
   assert.equal(pkg.prefs.find(p=>p.key==='haptics').default,false);
   const read=f=>readFileSync(new URL('../tools/slipstream/'+f,import.meta.url));
@@ -443,7 +445,7 @@ test('rapid swipes bound the number of cards and share a single reclaimable moun
   assert.equal(choices.length,12);
   assert.ok(choices.every((mode,i)=>!i||mode!==choices[i-1]));
   clean(p);
-  assert.ok(p.haptics>=3 && p.haptics<=6);
+  assert.ok(p.haptics>=3 && p.haptics<=7);
 });
 
 test('speed affects duration only and diagnostics are opt-in',()=>{
@@ -510,7 +512,7 @@ for(const [animation,count] of Object.entries(variants)){
   });
 }
 
-test('all eleven Island reactions start and end at the sensor and track each speed',()=>{
+test('all 16 Island reactions start and end at the sensor and track each speed',()=>{
   const shapes=new Set();
   for(const animation of names){
     let normal=null;
@@ -542,7 +544,7 @@ test('all eleven Island reactions start and end at the sensor and track each spe
         approx(x.values.at(i),201);approx(y.at(i),32);approx(sx.at(i),1);approx(sy.at(i),1);
       }
       clean(p);
-      assert.ok(p.haptics>=3&&p.haptics<=6);
+      assert.ok(p.haptics>=3&&p.haptics<=(scenes.includes(animation)?7:6));
       for(const [i,pulse] of p.pulses.entries()){
         assert.ok(pulse.strength>0&&pulse.strength<=1);
         assert.ok(!i||pulse.at-p.pulses[i-1].at>=42);
@@ -692,7 +694,7 @@ test('picker is removed on lock, exit and disable, and absent on unsupported lay
   clean(p);
 });
 
-test('eleven effects fit in a scrolling picker and the selected end stays visible on reopen',()=>{
+test('all 16 effects fit in a scrolling picker and the selected end stays visible on reopen',()=>{
   const p=phone({width:375,prefs:{animation:'Pick in Switcher'}});
   transition(p,2);
   const control=picker(p), strip=control.superview();
@@ -705,18 +707,18 @@ test('eleven effects fit in a scrolling picker and the selected end stays visibl
   assert.equal(strip.contentSize()[0],control.frame()[2]);
   assert.ok(control.frame()[2]/names.length>=75);
   assert.equal(strip.contentOffset()[0],0);
-  control.setSelectedSegmentIndex_(names.indexOf('Smoke'));
+  control.setSelectedSegmentIndex_(names.length-1);
   p.card().kill();
-  assert.equal(groups(p,'Smoke').length,1);
+  assert.equal(groups(p,'Abduction').length,1);
   transition(p,1,'Begin');transition(p,2);
   assert.equal(picker(p),control);
-  assert.equal(control.selectedSegmentIndex(),10);
+  assert.equal(control.selectedSegmentIndex(),names.length-1);
   assert.equal(strip.contentOffset()[0]+strip.frame()[2],strip.contentSize()[0]);
   p.toggle(false);
   clean(p);
 });
 
-const added=['Liquid','Ink','Burn','Shatter','Smoke'];
+const added=['Liquid','Ink','Burn','Shatter','Smoke',...scenes];
 test('each animation has an independent impact pattern and all six original choices still work',()=>{
   const rhythms=new Set();
   for(const animation of names){
@@ -730,7 +732,7 @@ test('each animation has an independent impact pattern and all six original choi
     if(animation==='Smoke')assert.ok(p.pulses.every(s=>s.strength<.3));
     if(animation==='Shatter')assert.ok(p.pulses[0].strength>.8);
   }
-  assert.equal(rhythms.size,11);
+  assert.equal(rhythms.size,names.length);
 });
 
 test('Shatter masks partition the visible card and finish inside the Island',()=>{
@@ -846,4 +848,155 @@ test('Random selects every new effect and never repeats the previous one',()=>{
   }
   assert.deepEqual([...seen].sort(),[...names].sort());
   clean(p);
+});
+
+const frames=[[68,104,266,578],[-70,12,280,610],[63,-481,277,560],[176,355,266,588]];
+test('the five new scenes use bounded tracks and only crop the visible app card',()=>{
+  for(const animation of scenes)for(const frame of frames){
+    const p=phone({prefs:{animation}}), b=p.card({frame});
+    assert.equal(b.kill(),p.sentinel);
+    assert.equal(p.calls.length,1);
+    assert.ok(p.animations.length<=40);
+    const [first,...crops]=p.snapshots;
+    assert.equal(first.source,b.page);
+    assert.ok(crops.length>0&&crops.length<=31);
+    const [x,y,w,h]=frame;
+    for(const {rect:[u,v,sw,sh],source} of crops){
+      assert.equal(source,first.view);
+      assert.ok(sw>0&&sh>0&&u>=0&&v>=0);
+      assert.ok(x+u>=-1e-6&&y+v>=-1e-6);
+      assert.ok(u+sw<=Math.min(w,402-x)+1e-6);
+      assert.ok(v+sh<=Math.min(h,874-y)+1e-6);
+    }
+    const main=groups(p,animation)[0];
+    assert.equal(key(main,'opacity').values[0],1);
+    for(const {animation:a} of p.animations){
+      assert.equal(a.duration,main.animation.duration);
+      if(!a.tracks)continue;
+      for(const {path,values,times} of a.tracks){
+        assert.equal(values.length,times.length);
+        assert.ok(times.every((t,i)=>!i||t>times[i-1]));
+        assert.equal(times[0],0);
+        assert.equal(times.at(-1),1);
+        assert.ok(values.every(Number.isFinite));
+        if(path.startsWith('transform.scale'))assert.ok(values.every(v=>v>0));
+        if(path==='opacity'){
+          assert.ok(values.every(v=>v>=0&&v<=1));
+          approx(values.at(-1),0);
+        }
+      }
+    }
+    clean(p);
+  }
+});
+
+test('Air Mail flies straight up after the fold, holding the nose in the Island until the tail disappears',()=>{
+  for(const frame of frames)for(const width of [375,402,430]){
+    const cut=[width/2-57,14,114,36],p=phone({width,cut,prefs:{animation:'Air Mail',haptics:true}});
+    p.card({frame}).kill();
+    assert.equal(groups(p,'airWing').length,2);
+    assert.equal(groups(p,'airCorner').length,2);
+    const plane=groups(p,'Air Mail')[0],foil=groups(p,'airFoil')[0];
+    const x=key(plane,'position.x'), y=key(plane,'position.y');
+    const sy=key(plane,'transform.scale.y'), h=plane.layer.view.frame()[3];
+    assert.equal(key(plane,'transform.rotation.z'),undefined);
+    for(const k of ['position.x','position.y','transform.scale.x','transform.scale.y']){
+      assert.deepEqual(key(foil,k).values,key(plane,k).values);
+    }
+    let lastNose=Infinity,lastTail=Infinity;
+    for(const [i,t] of x.times.entries()){
+      if(t<.468)continue;
+      approx(x.values[i],width/2);
+      const nose=y.values[i]-sy.values[i]*h/2, tail=y.values[i]+sy.values[i]*h/2;
+      assert.ok(nose<=lastNose+1e-6&&tail<=lastTail+1e-6);
+      if(t<.774)assert.ok(nose>32);
+      else approx(nose,32);
+      if(t===.774)assert.ok(tail>50);
+      if(t>=.916)assert.ok(tail<=50);
+      lastNose=nose;lastTail=tail;
+    }
+    clean(p);
+    for(const time of [.774,.916])assert.ok(p.pulses.some(v=>v.at===Math.round(plane.animation.duration*time*1000)));
+  }
+});
+
+test('Chomp takes three bites in sync and leaves a toothed edge after each one',()=>{
+  const p=phone({prefs:{animation:'Chomp',haptics:true}});
+  p.card().kill();
+  const bites=groups(p,'Chomp');
+  assert.equal(bites.length,3);
+  assert.equal(groups(p,'peeper').length,2);
+  assert.equal(groups(p,'crumb').length,8);
+  const jaw=key(groups(p,'jaws')[0],'transform.scale.y');
+  clean(p);
+  bites.forEach((a,i)=>{
+    const opacity=key(a,'opacity'), j=opacity.values.findIndex(v=>v<1e-6);
+    const t=opacity.times[j];
+    assert.ok(jaw.values[j]<jaw.values[j-1]);
+    assert.ok(p.pulses.some(v=>v.at===Math.round(t*a.animation.duration*1000)&&v.strength>.6));
+    if(i)assert.equal(new Set(a.layer.mask.points.slice(0,17).map(pt=>pt[1])).size,2);
+  });
+});
+
+test('Cardistry deals fifteen cards in order using a single visible app crop',()=>{
+  const p=phone({prefs:{animation:'Cardistry'}});
+  p.card().kill();
+  assert.equal(p.snapshots.length,2);
+  const backs=groups(p,'deal'), front=groups(p,'Cardistry')[0];
+  assert.equal(backs.length,14);
+  assert.ok(backs.every(a=>a.layer.view.image===backs[0].layer.view.image));
+  let previous=0;
+  for(const a of [...backs,front]){
+    const x=key(a,'position.x'), y=key(a,'position.y'), opacity=key(a,'opacity');
+    const i=opacity.values.findLastIndex(v=>v>0)+1;
+    assert.ok(opacity.times[i]>previous);
+    assert.ok(Math.abs(x.values[i]-201)<63);
+    approx(y.values[i],29.5);
+    previous=opacity.times[i];
+  }
+  clean(p);
+});
+
+test('Unzip moves the slider up both rails, then lands the two tails independently',()=>{
+  const p=phone({prefs:{animation:'Unzip',haptics:true}});
+  p.card().kill();
+  const pieces=groups(p,'Unzip');
+  assert.equal(pieces.length,30);
+  assert.ok(pieces.every(a=>a.layer.view.children[1].image));
+  const slider=key(groups(p,'zipSlider')[0],'position.y');
+  assert.ok(slider.values.every((y,i,ys)=>!i||y<=ys[i-1]+1e-6));
+  approx(slider.values.at(-1),29.5);
+  clean(p);
+  for(const [j,t] of [[0,.86],[15,.938]]){
+    const part=pieces[j], opacity=key(part,'opacity');
+    const i=opacity.times.indexOf(t);
+    assert.ok(opacity.values[i-1]>0);
+    assert.equal(opacity.values[i],0);
+    assert.ok(p.pulses.some(v=>v.at===Math.round(part.animation.duration*t*1000)));
+  }
+});
+
+test('Abduction lifts the card through four rings into the saucer',()=>{
+  const p=phone({prefs:{animation:'Abduction'}});
+  p.card().kill();
+  const page=groups(p,'Abduction')[0], x=key(page,'position.x'), y=key(page,'position.y');
+  assert.equal(groups(p,'tractor').length,1);
+  assert.equal(groups(p,'saucer').length,1);
+  assert.equal(groups(p,'halo').length,4);
+  assert.ok(y.values.every((v,i,ys)=>!i||v<=ys[i-1]+1e-6));
+  approx(x.values.at(-1),201);approx(y.values.at(-1),29.5);
+  clean(p);
+});
+
+test('a quick second dismissal retires the mouth or saucer without interrupting the new Island',()=>{
+  for(const [animation,id] of [['Abduction','saucer'],['Chomp','gobbler']]){
+    const p=phone({prefs:{animation,haptics:true}});
+    p.card().kill();p.tick(.22);
+    const first=groups(p,id)[0].layer.view;
+    assert.equal(first.window(),p.win);
+    p.change({animation:'Air Mail'});p.card().kill();
+    assert.equal(first.window(),null);
+    assert.equal(groups(p,'Air Mail')[0].layer.view.window(),p.win);
+    clean(p);
+  }
 });
