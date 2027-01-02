@@ -228,6 +228,34 @@ export function mock({model = 'iPhone18,1', prefs = {}} = {}) {
   };
 }
 
+// Synthetic Core Motion samples for exercising the actual JS timer and transforms.
+export function mockMotion(m) {
+  const data={vector:[0,-1,0],gravity:null,reads:0,interval:0,active:0,starts:0,stops:0,allocations:0,angle:undefined};
+  const K=m.api.cls('CMMotionManager'),allocate=K.alloc;
+  const sample=allocate(),attitude=allocate();
+  Object.assign(attitude,{pitch:()=>0,roll:()=>data.angle});
+  Object.assign(sample,{acceleration:()=>data.vector,gravity:()=>data.gravity,
+    attitude:()=>data.angle==null?null:attitude});
+  K.alloc=()=>{
+    data.allocations++;
+    return Object.assign(allocate(),{
+      isAccelerometerAvailable:()=>true,isDeviceMotionAvailable:()=>true,
+      setAccelerometerUpdateInterval_:v=>{data.interval=v;},
+      setDeviceMotionUpdateInterval_:v=>{data.interval=v;},
+      startAccelerometerUpdates(){data.active++;data.starts++;},
+      startDeviceMotionUpdates(){data.active++;data.starts++;},
+      stopAccelerometerUpdates(){data.active--;data.stops++;},
+      stopDeviceMotionUpdates(){data.active--;data.stops++;},
+      accelerometerData(){data.reads++;return data.vector==null?null:sample;},
+      deviceMotion(){data.reads++;return data.gravity||data.angle!=null?sample:null;}
+    });
+  };
+  const scene=allocate();
+  scene.interfaceOrientation=()=>data.orientation||1;
+  m.win.windowScene=()=>scene;
+  return data;
+}
+
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -366,7 +394,7 @@ const meterColor=root=>{
 };
 test('Weeb style and motion are opt-in through Theme, preserving the original transparent Duo default',()=>{
   assert.deepEqual(json.prefs.filter(p=>p.kind==='choice').map(p=>p.title),['Theme','Color','Weeb style','Aquarium style','Aquarium motion']);
-  assert.deepEqual(choices('design'),['Duo','Duo Filled','Porcelain','Tinted Fill','Underline','Weeb','Aquarium']);
+  assert.deepEqual(choices('design'),['Duo','Duo Filled','Porcelain','Tinted Fill','Underline','Weeb','Aquarium','Toon Aquarium']);
   assert.deepEqual(choices('character'),['Mochi · Hearts','Yuzu · Foxfire','Sora · Orbit',
     'Luna · Moonrise','Rin · Nightfall','Kiko · Bamboo']);
   assert.equal(defaults.character,choices('character')[0]);
@@ -388,7 +416,7 @@ test('Weeb style and motion are opt-in through Theme, preserving the original tr
 });
 test('all 80 original theme, color and number combinations render the selected style and clean up',()=>{
   const m=boot(defaults);
-  for (const design of choices('design').filter(d=>d!=='Weeb' && d!=='Aquarium')) {
+  for (const design of choices('design').filter(d=>d!=='Weeb' && !d.endsWith('Aquarium'))) {
     const accents=new Set();
     for (const color of choices('color')) for (const percent of [true,false]) {
       m.setPrefs({design,color,percent});
@@ -1767,7 +1795,7 @@ function aquariumTracks(m,root=panel(m)) {
   for (const view of m.walk(root)) visit(view.backing);
   return result;
 }
-test('Aquarium uses native motion with no idle callbacks or animation restarts during repeated layouts',()=>{
+test('Aquarium without a live sensor uses native motion with no idle callbacks or animation restarts',()=>{
   for (const tank of aquariumCases) {
     const m=boot({design:'Aquarium',tank});
     m.tick(1000);
@@ -1940,7 +1968,7 @@ test('Aquarium keeps a single 62×22 readout across all eight colors with and wi
     m.toggle(false);
   }
 });
-test('Aquarium water follows exact charge, stops hidden waves at zero, and shimmers at full',()=>{
+test('Aquarium leaves wave headroom above 76 percent, stops hidden waves at zero, and shimmers at full',()=>{
   for(const tank of aquariumCases) {
     const m=boot({design:'Aquarium',tank});
     const [pool,,,gleam,value,bolt]=panel(m).children;
@@ -1955,14 +1983,13 @@ test('Aquarium water follows exact charge, stops hidden waves at zero, and shimm
       assert.equal(!!swimGroup(rear),!low&&pct>0&&pct<100);
       assert.equal(!!swimGroup(fizz),!!charging&&pct<100);
       assert.equal(!!swimGroup(gleam),pct===100);
-      assert.equal(!!pool.effects?.size,pct>0&&pct<100);
+      assert.equal(!!pool.effects?.size,pct>0);
       assert.equal(fizz.isHidden(),!charging||pct===100);
       assert.equal(!!bolt.isHidden(),!charging);
       assert.equal(actor.alpha(),low ? .8 : 1);
       assert.equal(swimGroup(actor).duration,pct===100?9.6:low?14.4:charging?5.4:7.2);
       const y=sea.frame()[1];
-      if(pct===100) assert.ok(y+2<0);
-      else assert.ok(Math.abs(y+2.5-22*(1-pct/100))<1e-5);
+      assert.ok(Math.abs(y+2.5-22*(1-pct/100)-Math.max(0,pct-76)*.14)<1e-5);
     }
     m.toggle(false);
   }
@@ -2041,7 +2068,7 @@ test('Aquarium stops and resumes when a status row fades without being hidden',(
 });
 
 const waterEffects=(m,root=panel(m))=>m.walk(root).flatMap(v=>[...(v.effects||[])].map(e=>({v,e})));
-test('Tilt drives the water, spray and glass glint independently and never moves the readings',()=>{
+test('UIKit fallback attaches only to the water, spray and glass glint',()=>{
   for(const tank of aquariumCases){
     const m=boot({design:'Aquarium',tank});
     const root=panel(m),[pool,,rim,glint,...readings]=root.children;
@@ -2056,7 +2083,7 @@ test('Tilt drives the water, spray and glass glint independently and never moves
     assert.equal(initial[0].v,pool);
     assert.equal(initial[1].v,splash);
     assert.equal(initial[2].v,glint);
-    assert.ok(initial[0].e.max>0 && initial[0].e.max<.21);
+    assert.ok(initial[0].e.max>.2 && initial[0].e.max<.28);
     assert.ok(initial[1].e.max>0 && initial[2].e.max<0);
     assert.equal(splash.isHidden(),false);
     m.tick(1000);m.writes.length=0;
@@ -2161,4 +2188,144 @@ test('Wave edges cover the entire glass aperture through the widest tilt',()=>{
     }
   }
   m.toggle(false);
+});
+
+const aquariums=['Aquarium','Toon Aquarium'];
+const surfaceAngle=root=>{
+  const t=root.children[0].transform()||[1,0];
+  return Math.atan2(t[1],t[0]);
+};
+test('All six tanks respond to simulated accelerometer readings in both directions, including full charge',()=>{
+  for(const design of aquariums) for(const tank of aquariumCases) {
+    let d;
+    const m=boot({design,tank},undefined,x=>{d=mockMotion(x);});
+    const root=panel(m),frame=root.frame().slice();
+    assert.equal(d.allocations,1);
+    assert.equal(d.active,1);
+    assert.equal(waterEffects(m).length,0);
+    const roll=x=>{d.vector=[x,-Math.sqrt(1-x*x),0];m.tick(950);return surfaceAngle(root);};
+    for(const charge of [.48,1,.1]){
+      m.state.charge=charge;event(m);m.tick(300);
+      assert.ok(roll(.28)<-.08,design+' '+tank+' right edge');
+      assert.ok(roll(-.28)>.08,design+' '+tank+' left edge');
+      assert.equal(roll(0),0);
+      assert.deepEqual(root.frame(),frame);
+      assert.deepEqual(displayed(m),[String(charge*100)]);
+      assert.ok(root.children[0].children[1].frame()[1]+2.5>0);
+    }
+    m.toggle(false);
+    assert.equal(d.active,0);
+    assert.equal(d.stops,d.starts);
+    assert.equal(m.timers.size,0);
+  }
+});
+test('Quiet water backs off, suppresses noise and wakes for tilt without restarting swim tracks',()=>{
+  let d;
+  const m=boot({design:'Aquarium'},undefined,x=>{d=mockMotion(x);});
+  const root=panel(m),[pool]=root.children,initial=aquariumTracks(m);
+  m.tick(2000);m.writes.length=0;
+  assert.equal(d.interval,.2);
+  const before=d.reads;
+  d.vector=[.008,-.99,.02];m.tick(5000);
+  assert.equal(d.reads-before,25);
+  assert.equal(m.writes.length,0);
+  d.vector=[-.4,-.9,0];m.tick(350);
+  assert.ok(surfaceAngle(root)>.18);
+  assert.equal(d.interval,.05);
+  assert.ok(aquariumTracks(m).every((a,i)=>a===initial[i]));
+  const [spray,glint]=[pool.children.at(-1),root.children[3]];
+  assert.ok(spray.center()[0]>37&&glint.center()[0]<31);
+  m.setPrefs({tilt:false});
+  assert.equal(d.active,0);assert.equal(surfaceAngle(root),0);
+  assert.deepEqual(glint.center(),[31,11]);assert.ok(spray.isHidden());
+  const reads=d.reads;
+  m.tick(5000);assert.equal(d.reads,reads);
+  assert.ok(aquariumTracks(m).length);
+  m.toggle(false);
+});
+test('Tilt is shared across rows and stops for sleep, Low Power Mode, motion Off and non-aquarium themes',()=>{
+  for(const design of aquariums){
+    const {m,p}=powerFixture(),d=mockMotion(m);
+    m.setPrefs({design,tank:'Abyss'});
+    const x=controlRow(m);
+    d.vector=[-.34,-.92,.01];m.tick(450);
+    assert.equal(d.allocations,1);
+    assert.equal(d.active,1);
+    assert.ok(surfaceAngle(x.root())>.16);
+    assert.deepEqual(m.walk(m.bar).filter(v=>v.tag()===73812041).map(surfaceAngle),[surfaceAngle(x.root())]);
+    p.lock(true);assert.equal(d.active,0);
+    const n=d.reads;
+    p.display(true,true);m.tick(30000);assert.equal(n,d.reads);
+    p.display(true,false);p.lock(false);assert.equal(d.active,1);
+    p.display(false);assert.equal(d.active,0);
+    p.display(true);assert.equal(d.active,1);
+    x.bar.removeFromSuperview();m.fire(x.bar.name,'didMoveToWindow',x.bar);
+    assert.equal(d.active,1);
+    const change=state=>{Object.assign(m.state,state);event(m);m.tick(300);};
+    change({saver:true});assert.equal(d.active,0);
+    change({saver:false});assert.equal(d.active,1);
+    m.setPrefs({swim:'Off'});assert.equal(d.active,0);
+    m.setPrefs({swim:'Charging only'});assert.equal(d.active,0);
+    change({charging:1});assert.equal(d.active,1);
+    change({charging:0});assert.equal(d.active,0);
+    m.setPrefs({swim:'Always'});assert.equal(d.active,1);
+    m.setPrefs({design:'Weeb'});assert.equal(d.active,0);
+    assert.equal(d.starts,d.stops);
+    m.toggle(false);assert.equal(p.repeats(),0);
+    const reads=d.reads;
+    m.tick(2000);assert.equal(m.timers.size,0);assert.equal(d.reads,reads);
+  }
+});
+test('Missing motion data falls back to device motion or native parallax with no abandoned polling',()=>{
+  for(const mode of ['gravity','scalar','missing']){
+    let d;
+    const m=boot({design:'Aquarium'},undefined,x=>{
+      d=mockMotion(x);d.vector=null;
+      if(mode==='gravity') d.gravity={x:.39,y:-.88,z:0};
+      if(mode==='scalar') d.angle=.48;
+    });
+    m.tick(3200);
+    assert.equal(d.starts,2);
+    if(mode==='missing'){
+      assert.equal(d.active,0);assert.equal(m.timers.size,0);
+      assert.equal(waterEffects(m).length,3);
+      const reads=d.reads;m.tick(20000);assert.equal(d.reads,reads);
+    }else{
+      assert.equal(d.active,1);assert.equal(waterEffects(m).length,0);
+      assert.ok(surfaceAngle(panel(m))<-.18);
+    }
+    assert.ok(aquariumTracks(m).length);
+    m.toggle(false);assert.equal(d.active,0);
+  }
+});
+test('Switching back and forth preserves the saved tank, scale, colors, and sensor cleanup',()=>{
+  let d;
+  const m=boot({design:'Duo',color:'Glacier',scale:85},undefined,x=>{d=mockMotion(x);});
+  const sprites=new Set();
+  for(const tank of aquariumCases) for(const design of aquariums){
+    const old=panel(m);
+    m.setPrefs({design,tank});
+    const root=panel(m),pool=root.children[0];
+    assert.equal(aquariumTracks(m,old).length,0);
+    assert.equal(d.active,1);
+    assert.equal(meterColor(root),'62DBFF');
+    assert.equal(root.transform()[0],.85);
+    sprites.add(m.walk(pool.children[3]).find(v=>v.image()?.bytes).image().bytes);
+  }
+  assert.equal(sprites.size,6);
+  m.toggle(false);assert.equal(d.active,0);assert.equal(d.allocations,1);
+  assert.deepEqual(hidden(m),[false,false,false]);
+});
+
+test('Tilt follows the screen orientation, stops on a silent hide and can resume',()=>{
+  let d;
+  const m=boot({design:'Aquarium'},undefined,x=>{d=mockMotion(x);});
+  d.vector=[0,.38,-.92];d.orientation=3;
+  m.tick(1350);assert.ok(surfaceAngle(panel(m))<-.2);
+  d.orientation=4;m.tick(2100);assert.ok(surfaceAngle(panel(m))>.2);
+  m.bar.setAlpha_(0);m.tick(1800);assert.equal(d.active,0);
+  const reads=d.reads;m.tick(6000);assert.equal(d.reads,reads);
+  m.bar.setAlpha_(1);layout(m);m.tick(350);assert.equal(d.active,1);
+  assert.ok(m.logs.some(line=>line.includes('live tilt active')));
+  m.toggle(false);assert.equal(d.active,0);
 });
