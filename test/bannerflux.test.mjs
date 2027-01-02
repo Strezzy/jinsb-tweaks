@@ -9,6 +9,9 @@ import vm from 'node:vm';
 const feed = JSON.parse(readFileSync(new URL('../repo.json', import.meta.url), 'utf8'));
 const pkg = feed.packages.find(p => p.id === 'io.github.strezzy.bannerflux');
 const script = process.env.BANNER_FLUX_SOURCE ? readFileSync(process.env.BANNER_FLUX_SOURCE, 'utf8') : pkg.script;
+const effects = ['Soft Bounce', 'Glass Pill', 'Jelly'];
+const combinations = [false,true].flatMap(island => effects.map(animation => ({island, animation})));
+const glassModes = combinations.filter(c => c.animation === 'Glass Pill');
 const controller = 'NCNotificationShortLookViewController';
 const bridge = {
   respondsToSelector_(sel) { return typeof this[sel.replaceAll(':', '_')] === 'function'; },
@@ -25,10 +28,10 @@ const animation = path => object({
 });
 export const walk = view => [view, ...view.children.flatMap(walk)];
 
-export function phone({style = 'Dynamic Island', width = 402, height = 874, cut = [138,11,126,37],
-                       host = 'SBBannerWindow', missing = []} = {}) {
+export function phone({width = 402, height = 874, cut = [138,11,126,37],
+                       host = 'SBBannerWindow', missing = [], ...overrides} = {}) {
   const prefs = Object.fromEntries(pkg.prefs.filter(p => p.key).map(p => [p.key, p.default]));
-  prefs.style = style;
+  Object.assign(prefs, overrides);
   const hooks = new Map(), timers = [], logs = [], windows = [], animations = [], gone = [], shapeTimes = [];
   let notify, switched, locked = false, lit = true, now = 0, sequence = 0;
   // Keep the random shard geometry reproducible across test runs.
@@ -67,7 +70,7 @@ export function phone({style = 'Dynamic Island', width = 402, height = 874, cut 
     isHidden() { return this.hidden(); }
     isBackgroundHidden() { return this.backgroundHidden(); }
     initWithWindowScene_() { windows.push(this); this.setHidden_(true); return this; }
-    initWithEffect_() { return this; }
+    initWithEffect_(effect) { this.effect=effect; return this; }
     initWithImage_() { return this; }
     setRootViewController_(vc) {
       this.root?.removeFromSuperview();
@@ -110,7 +113,7 @@ export function phone({style = 'Dynamic Island', width = 402, height = 874, cut 
     removeAnimationForKey_(key) { this.animations.delete(key); }
   }
   Object.assign(View.prototype, bridge);
-  for (const key of ('frame hidden alpha opacity shadowOpacity cornerRadius backgroundColor backgroundHidden ' +
+  for (const key of ('frame hidden alpha opacity opaque shadowOpacity borderWidth cornerRadius cornerConfiguration backgroundColor backgroundHidden ' +
     'clipsToBounds userInteractionEnabled autoresizingMask overrideUserInterfaceStyle text textColor font ' +
     'windowLevel fillColor strokeColor path lineWidth numberOfLines maximumNumberOfSecondaryTextLines').split(' ')) {
     View.prototype[key] = function() { return this.props[key]; };
@@ -140,8 +143,9 @@ export function phone({style = 'Dynamic Island', width = 402, height = 874, cut 
               whiteColor: () => rgba(1,1,1,1), blackColor: () => rgba(0,0,0,1)},
     UIImage: {_applicationIconImageForBundleIdentifier_format_scale_: () => object({})},
     UIFont: {boldSystemFontOfSize_: n => n, systemFontOfSize_: n => n},
-    UIGlassEffect: {effectWithStyle_: () => object({})},
-    UIBlurEffect: {effectWithStyle_: () => object({})},
+    UICornerConfiguration: {capsuleConfigurationWithMaximumRadius_: radius => object({radius})},
+    UIGlassEffect: {effectWithStyle_: () => object({kind:'glass'})},
+    UIBlurEffect: {effectWithStyle_: () => object({kind:'blur'})},
     CAKeyframeAnimation: {animationWithKeyPath_: animation},
     CAAnimationGroup: {animation: () => animation()},
     CAShapeLayer: {layer: () => make('CAShapeLayer')},
@@ -223,7 +227,7 @@ export function phone({style = 'Dynamic Island', width = 402, height = 874, cut 
 }
 
 const taps = b => b.calls.filter(c => c.sel === '_handleTapOnView:');
-const shards = p => p.animations.filter(a => a.layer.name === 'CAShapeLayer');
+const shards = p => p.animations.filter(a => a.key === 'bannerflux.fracture');
 function readable(b) {
   for (const v of [b.root,b.look,b.platter,b.content,b.body]) {
     assert.equal(v.isHidden(), false, v.name);
@@ -258,15 +262,24 @@ function idle(p) {
   assert.equal(walk(p.win).length, 1);
 }
 
-test('all four styles forward UIKit callbacks and preserve one copy of the native content', () => {
-  const styles = pkg.prefs.find(p => p.key === 'style').options;
-  assert.deepEqual(styles, ['Soft Bounce', 'Glass Pill', 'Jelly', 'Dynamic Island']);
-  for (const style of styles) {
-    const p = phone({style}), b = p.banner({lines:1});
+test('the presentation switch and animation picker default to Dynamic Island and Jelly', () => {
+  const presentation = pkg.prefs.find(p => p.key === 'island');
+  const effect = pkg.prefs.find(p => p.key === 'animation');
+  assert.equal(presentation.kind, 'switch');
+  assert.match(presentation.title, /Classic Notification.*Dynamic Island/);
+  assert.equal(presentation.default, true);
+  assert.equal(effect.kind, 'choice');
+  assert.deepEqual(effect.options, effects);
+  assert.equal(effect.default, 'Jelly');
+});
+
+test('all six combinations forward UIKit callbacks and preserve one copy of native content', () => {
+  for (const settings of combinations) {
+    const p = phone(settings), b = p.banner({lines:1});
     b.show();
     p.tick(1.5);
-    assert.ok(p.animations.length, style);
-    assert.ok(b.material.isHidden() || b.platter.isBackgroundHidden(), style);
+    assert.ok(p.animations.length);
+    assert.ok(b.material.isHidden() || b.platter.isBackgroundHidden());
     assert.equal(walk(p.win).filter(v => v.name.includes('Label')).length, 1);
     readable(b);
     b.fire('_handleTapOnView:', b.look);
@@ -387,8 +400,8 @@ test('reentrant layout and repeated appearance keep a single decoration', () => 
 });
 
 test('canceling dismissal preserves the real view and cancels temporary effects', () => {
-  for (const style of ['Dynamic Island', 'Glass Pill']) {
-    const p = phone({style}), b = p.banner();
+  for (const settings of combinations) {
+    const p = phone(settings), b = p.banner();
     b.show();
     p.tick(1);
     b.fire('viewWillDisappear:',true);
@@ -422,14 +435,14 @@ test('replacement notifications survive out-of-order cleanup of the previous ban
 });
 
 test('24 finite, animated shards only on Glass Pill dismissal', () => {
-  for (const style of ['Dynamic Island','Glass Pill']) {
-    const p = phone({style}), b = p.banner();
+  for (const settings of combinations) {
+    const p = phone(settings), b = p.banner();
     b.show();
     p.tick(1);
     assert.equal(shards(p).length, 0);
     b.hide();
     idle(p);
-    assert.equal(shards(p).length, style === 'Glass Pill' ? 24 : 0);
+    assert.equal(shards(p).length, settings.animation === 'Glass Pill' ? 24 : 0);
     for (const {layer,animation} of shards(p)) {
       assert.ok(layer.path().length >= 3 && layer.path().flat().every(Number.isFinite));
       assert.ok(animation.duration > 0 && animation.duration < 2);
@@ -445,21 +458,23 @@ test('24 finite, animated shards only on Glass Pill dismissal', () => {
 });
 
 test('Glass Pill prepares at most four shards per batch outside the lifecycle hooks', () => {
-  const p = phone({style:'Glass Pill'}), b = p.banner();
-  b.show();
-  assert.equal(p.shapeTimes.length, 0);
-  p.tick(1);
-  assert.equal(p.shapeTimes.length, 24);
-  for (const t of new Set(p.shapeTimes)) assert.ok(p.shapeTimes.filter(n => n === t).length <= 4);
-  b.hide();
-  idle(p);
-  assert.equal(p.shapeTimes.length, 24);
-  assert.equal(shards(p).length, 24);
+  for (const settings of glassModes) {
+    const p = phone(settings), b = p.banner();
+    b.show();
+    assert.equal(p.shapeTimes.length, 0);
+    p.tick(1);
+    assert.equal(p.shapeTimes.length, 24);
+    for (const t of new Set(p.shapeTimes)) assert.ok(p.shapeTimes.filter(n => n === t).length <= 4);
+    b.hide();
+    idle(p);
+    assert.equal(p.shapeTimes.length, 24);
+    assert.equal(shards(p).length, 24);
+  }
 });
 
 test('early dismissal and lock discard incomplete Glass Pill batches', () => {
-  for (const lock of [false,true]) {
-    const p = phone({style:'Glass Pill'}), b = p.banner();
+  for (const settings of glassModes) for (const lock of [false,true]) {
+    const p = phone(settings), b = p.banner();
     b.show();
     p.tick(0.08);
     const partial = p.shapeTimes.length;
@@ -470,6 +485,7 @@ test('early dismissal and lock discard incomplete Glass Pill batches', () => {
     idle(p);
     assert.equal(p.shapeTimes.length, partial);
     assert.equal(shards(p).length, 0);
+    if (settings.island && !lock) checkBubble(motion(p)[1], [138,11,126,37],true);
   }
 });
 
@@ -493,8 +509,8 @@ test('preview is touch-through, synthetic, and cycles examples on both switch ed
 });
 
 test('live bursts do not allocate windows or accumulate per-notification cleanup registrations', () => {
-  for (const style of ['Dynamic Island','Glass Pill']) {
-    const p = phone({style});
+  for (const settings of combinations) {
+    const p = phone(settings);
     for (let i=0; i<80; i++) {
       const b = p.banner();
       b.show();
@@ -506,9 +522,9 @@ test('live bursts do not allocate windows or accumulate per-notification cleanup
       assert.equal(p.timers.length, 0);
     }
     idle(p);
-    assert.equal(p.windows.length, 1, style);
-    assert.ok(p.gone.length <= 2, style + ' registered ' + p.gone.length + ' cleanup callbacks');
-    if (style === 'Glass Pill') assert.equal(shards(p).length, 80*24);
+    assert.equal(p.windows.length, 1);
+    assert.ok(p.gone.length <= 2, 'registered ' + p.gone.length + ' cleanup callbacks');
+    assert.equal(shards(p).length, settings.animation === 'Glass Pill' ? 80*24 : 0);
   }
 });
 
@@ -578,7 +594,7 @@ test('a late attachment hides the stock view before the native animator starts',
 });
 
 test('incoming notification interrupts synthetic content and stale preview timers', () => {
-  const p = phone({style:'Glass Pill'});
+  const p = phone({animation:'Glass Pill'});
   p.change({test:true});
   p.tick(0.1);
   const b = p.banner();
@@ -597,7 +613,7 @@ const track = (entry,path) => entry.animation.tracks.find(t => t.path === path);
 function close(value, target) {
   assert.ok(Math.abs(value-target)<1e-6, value + ' vs ' + target);
 }
-function checkBubble(entry, cut, reverse=false) {
+function checkBubble(entry, cut, reverse=false, jelly=true) {
   const {view} = entry.layer;
   const [x,y,w,h] = view.frame();
   const xs = track(entry,'position.x'), ys = track(entry,'position.y');
@@ -619,7 +635,7 @@ function checkBubble(entry, cut, reverse=false) {
   close(xs.values.at(big)-widths.at(big)/2,x);
   close(widths.at(big),w);
   close(heights.at(big),h);
-  if (!reverse) {
+  if (!reverse && jelly) {
     // A widening black pill leads the vertical stretch and two rebounds.
     assert.ok(widths[2] > cut[2]+(w-cut[2])*.5);
     assert.ok(heights[2] < cut[3]+(h-cut[3])*.15);
@@ -627,6 +643,78 @@ function checkBubble(entry, cut, reverse=false) {
     assert.ok(widths[4]>w && widths[5]<w && widths[6]>w);
   }
 }
+
+const classicDrops = {
+  'Soft Bounce': [.68, [-146,-125,-71,-8,33,39,14,-10,-14,-5,6,8,2,-2,-1,0]],
+  'Glass Pill': [.74, [-72,-69,-49,-10,21,25,9,-6,-7,-1,4,2,-1,0,0]],
+  Jelly: [1.18, [-108,-94,-47,15,33,16,-5,-10,-3,6,8,3,-2,-3,0,2,1,0,-.5,0,0]]
+};
+const tracksOf = entry => entry.animation.tracks.map(t => [t.path,t.values,t.times,t.duration]);
+
+for (const settings of combinations) {
+  const {island, animation} = settings;
+  const title = (island ? 'Dynamic Island' : 'Classic Notification') + ' with ' + animation;
+  test(title + ' uses matching live and preview motion', () => {
+    const cut = [138,11,126,37];
+    const live = phone({...settings,cut}), sample = phone({...settings,cut});
+    const b = live.banner({frame:[12,58,378,74]});
+    b.show();
+    sample.change({test:true});
+    const glass = animation === 'Glass Pill';
+    for (const p of [live,sample]) {
+      const drops = motion(p,'translation.y');
+      assert.equal(motion(p).length, island ? 1 : 0);
+      assert.equal(drops.length, island ? 0 : 1);
+      if (island) {
+        checkBubble(motion(p)[0],cut,false,animation === 'Jelly');
+        assert.deepEqual(track(motion(p,'reveal')[0],'opacity').values.slice(0,2),[0,0]);
+      } else {
+        const [duration,values] = classicDrops[animation];
+        assert.equal(drops[0].animation.duration, duration);
+        assert.deepEqual(drops[0].animation.values, values);
+        assert.equal(motion(p,'scale.x').length, animation === 'Soft Bounce' ? 0 : 1);
+        assert.equal(motion(p,'rotation.z').length, animation === 'Jelly' ? 1 : 0);
+      }
+      p.tick(1.5);
+      assert.equal(shards(p).length, 0);
+      if (p === live) b.hide();
+      else p.tick(1);
+      assert.equal(shards(p).length, glass ? 24 : 0);
+      assert.equal(motion(p).length, !island ? 0 : glass ? 1 : 2);
+      if (island && !glass) checkBubble(motion(p)[1],cut,true);
+      if (glass) {
+        const tray = shards(p)[0].layer.parent.view;
+        assert.equal(tray.window().isHidden(), false);
+        const frame = tray.convertRect_toView_(tray.bounds(),tray.window());
+        if (island) assert.deepEqual(frame,motion(p)[0].layer.view.frame());
+        else assert.equal(frame[3],74);
+      }
+      idle(p);
+    }
+    restored(b);
+    assert.deepEqual(motion(live).map(tracksOf),motion(sample).map(tracksOf));
+    for (const name of ['translation.y','scale.x','scale.y','rotation.z']) {
+      const data = p => motion(p,name).map(({animation:a}) => [a.path,a.duration,a.values]);
+      assert.deepEqual(data(live),data(sample));
+    }
+  });
+}
+
+test('each Island animation has a distinct stretch and timing', () => {
+  const curves = new Set(), durations = new Set();
+  for (const animation of effects) {
+    const p = phone({island:true,animation}), b = p.banner();
+    b.show();
+    const [entry] = motion(p);
+    durations.add(entry.animation.duration);
+    curves.add(JSON.stringify(['x','y'].map(axis => track(entry,'transform.scale.'+axis).values)));
+    p.tick(1.5);
+    b.hide();
+    idle(p);
+  }
+  assert.equal(curves.size,3);
+  assert.equal(durations.size,3);
+});
 
 test('real and synthetic bubbles expand around the cutout and contract along the same edge', () => {
   for (const [width,cut] of [[393,[134,11,125,37]], [430,[152,12,126,37]], [402,[138,11,126,37]]]) {
@@ -651,10 +739,7 @@ test('real and synthetic bubbles expand around the cutout and contract along the
       checkBubble(motion(p)[1],cut,true);
       idle(p);
     }
-    for (let i=0;i<2;i++) {
-      const data = p=>motion(p)[i].animation.tracks.map(t=>[t.path,t.values,t.times,t.duration]);
-      assert.deepEqual(data(live),data(sample));
-    }
+    assert.deepEqual(motion(live).map(tracksOf),motion(sample).map(tracksOf));
     restored(b);
   }
 });
@@ -696,15 +781,30 @@ test('a lone didAppear cannot replay the banner after iOS has shown it', () => {
 });
 
 test('a notch, missing measurement, landscape or side cutout preserves native motion', () => {
-  for (const options of [{cut:[120,0,162,35]}, {cut:null}, {width:874,height:402}, {cut:[13,11,126,37]}]) {
-    const p=phone(options), b=p.banner();
+  const layouts = [{cut:[120,0,162,35]}, {cut:null}, {width:874,height:402}, {cut:[13,11,126,37]}];
+  for (const options of layouts) for (const animation of effects) {
+    const p=phone({...options,island:true,animation}), b=p.banner();
     b.show();
     assert.equal(b.root.layer().animations.size,0);
     assert.equal(b.look.layer().animations.size,0);
+    p.tick(1);
     b.hide();
     idle(p);
     assert.equal(motion(p).length,0);
+    assert.equal(shards(p).length,animation === 'Glass Pill' ? 24 : 0);
     restored(b);
+  }
+});
+
+test('without a cutout, an Island preview fades in and only Glass Pill shatters', () => {
+  for (const animation of effects) {
+    const p=phone({island:true,animation,cut:null});
+    p.change({test:true});
+    assert.deepEqual(track(motion(p,'arrive')[0],'opacity').values,[0,1]);
+    assert.equal(motion(p,'translation.y').length,0);
+    idle(p);
+    assert.equal(motion(p).length,0);
+    assert.equal(shards(p).length,animation === 'Glass Pill' ? 24 : 0);
   }
 });
 
@@ -738,17 +838,22 @@ test('interruption before content reveal cannot flash notification text', () => 
   idle(p);
 });
 
-test('changing styles and expanding an existing notification does not replay the entrance', () => {
+test('changing presentation, animation or height on an existing notification never replays the entrance', () => {
   const p=phone(), b=p.banner();
   b.show();
   p.tick(.85);
   b.platter.setFrame_([0,0,378,174]);
   b.fire('viewDidLayoutSubviews');
   assert.deepEqual(motion(p)[0].layer.view.frame(),[12,11,378,225]);
-  p.change({style:'Soft Bounce'});
-  assert.equal(p.win.children.length,1);
-  p.change({style:'Dynamic Island'});
+  p.change({animation:'Soft Bounce'});
   assert.equal(p.win.children.length,2);
+  p.change({island:false});
+  assert.equal(p.win.children.length,1);
+  p.change({animation:'Glass Pill'});
+  assert.equal(p.win.children.length,1);
+  p.change({island:true});
+  assert.equal(p.win.children.length,2);
+  assert.equal(motion(p,'translation.y').length,0);
   assert.equal(motion(p).length,1);
   oneBanner(p,b);
   b.hide();
@@ -756,11 +861,10 @@ test('changing styles and expanding an existing notification does not replay the
   idle(p);
 });
 
-test('the feed ships the editable alpha unchanged and keeps preset compatibility', () => {
+test('the feed ships the editable alpha unchanged', () => {
   assert.equal(pkg.script,readFileSync(new URL('../tools/bannerflux/BannerFlux.js',import.meta.url),'utf8'));
   assert.ok(pkg.script.startsWith('// Banner Flux '+pkg.version+' '));
   assert.match(pkg.section,/Work in Progress/);
-  assert.equal(pkg.prefs.find(p=>p.key==='style').default,'Dynamic Island');
   assert.match(pkg.name,/\(Alpha\)/);
 });
 
@@ -779,9 +883,9 @@ test('a swipe during the pop retracts from the displayed size and shade', () => 
 });
 
 test('switching off a preview, live entrance or exit clears all decorations immediately', () => {
-  for (const style of ['Dynamic Island','Glass Pill']) {
+  for (const settings of combinations) {
     for (const phase of ['preview','enter','leave']) {
-      const p=phone({style});
+      const p=phone(settings);
       let b;
       if (phase==='preview') p.change({test:true});
       else {
@@ -801,10 +905,91 @@ test('switching off a preview, live entrance or exit clears all decorations imme
 });
 
 test('the preview displays exactly 24 shards for Glass Pill and never captures pixels', () => {
-  const p=phone({style:'Glass Pill'});
-  p.change({test:true});
-  p.tick(2.4);
-  assert.equal(shards(p).length,24);
+  for (const settings of glassModes) {
+    const p=phone(settings);
+    p.change({test:true});
+    p.tick(2.4);
+    assert.equal(shards(p).length,24);
+    idle(p);
+  }
   assert.doesNotMatch(pkg.script,/snapshotView|drawViewHierarchy|renderInContext|resizableSnapshot/);
+});
+
+test('live and preview glass share a clipped, rounded silhouette without edge strips', () => {
+  for (const settings of combinations) for (const missing of [[],['UICornerConfiguration'],['setCornerConfiguration:']]) {
+    const p=phone({...settings,missing}), b=p.banner();
+    b.show();
+    for (const host of [p.win, null]) {
+      if (!host) p.change({test:true});
+      const surfaces=walk(host || p.windows.at(-1)).filter(v=>v.name==='UIVisualEffectView');
+      assert.equal(surfaces.length,1);
+      const base=surfaces[0], shell=base.parent, radius=settings.island?44:28;
+      for (const v of [base,shell]) {
+        assert.equal(v.layer().cornerRadius(),radius);
+        assert.equal(v.clipsToBounds(),true);
+        assert.equal(v.opaque(),false);
+      }
+      if (!missing.length) assert.equal(base.cornerConfiguration().radius,radius);
+      assert.equal(base.effect.kind,missing.length?'blur':'glass');
+      for(const v of shell.children) assert.ok(v.frame()[3]>2,'straight highlight strip');
+      p.tick(1);
+      if (host) b.hide();
+      idle(p);
+    }
+    restored(b);
+  }
+});
+
+test('only native container edges are suppressed and existing values are restored on cleanup', () => {
+  for(const island of [true,false]){
+    const p=phone({island}), b=p.banner();
+    const layers=[b.root,b.look,b.platter].map(v=>v.layer());
+    for(const layer of layers){
+      layer.setBorderWidth_(.5);
+      layer.setShadowOpacity_(.15);
+    }
+    b.body.layer().setBorderWidth_(1);
+    b.show();
+    for(const layer of layers){
+      assert.equal(layer.borderWidth(),0);
+      assert.equal(layer.shadowOpacity(),0);
+    }
+    assert.equal(b.body.layer().borderWidth(),1);
+    b.root.layer().setBorderWidth_(2); // UIKit changed it while on screen.
+    p.toggle(false);
+    assert.deepEqual(layers.map(l=>l.borderWidth()),[2,.5,.5]);
+    assert.deepEqual(layers.map(l=>l.shadowOpacity()),[.15,.15,.15]);
+    b.hide();
+    idle(p);
+  }
+});
+
+test('legacy animation settings cannot override either new control',()=>{
+  assert.ok(!pkg.prefs.some(p=>p.key==='style'));
+  const p=phone({style:'Dynamic Island',island:0,animation:'Soft Bounce'}), b=p.banner();
+  b.show();
+  assert.equal(motion(p).length,0);
+  assert.equal(motion(p,'translation.y')[0].animation.duration,.68);
+  b.hide();
   idle(p);
+  const q=phone({style:'Dynamic Island',island:undefined,animation:undefined}), c=q.banner();
+  c.show();
+  checkBubble(motion(q)[0],[138,11,126,37]);
+  assert.equal(motion(q)[0].animation.duration,.76);
+  c.hide();
+  idle(q);
+});
+
+test('changing either control during a preview cancels its old exit and shard preparation',()=>{
+  const p=phone({animation:'Glass Pill'});
+  p.change({test:true});
+  p.tick(.06);
+  p.change({island:false});
+  assert.equal(p.windows.at(-1).isHidden(),true);
+  p.change({test:false});
+  p.tick(.09);
+  p.change({animation:'Soft Bounce'});
+  assert.equal(p.windows.at(-1).isHidden(),true);
+  idle(p);
+  assert.equal(shards(p).length,0);
 });

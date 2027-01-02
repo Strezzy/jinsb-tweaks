@@ -1,4 +1,4 @@
-// Banner Flux 0.1.8 • Strezzy / JinSB
+// Banner Flux 0.1.9 • Strezzy / JinSB
 // SPDX-License-Identifier: GPL-3.0-only
 // Only decorates an existing, visible banner. iOS owns all notification data,
 // delivery, dismissal, gestures and navigation. The preview uses synthetic text.
@@ -28,9 +28,15 @@ function asleep(){
   const on=read(read(cls('SBBacklightController'),'sharedInstance'),'screenIsOn');
   return !!(read(mgr,'isUILocked') || read(mgr,'isLockScreenVisible') || on===false || on===0);
 }
-function style(){
-  const value=pref('style');
-  return ['Dynamic Island','Glass Pill','Jelly'].includes(value)?value:'Soft Bounce';
+// New keys keep a saved 0.1.8 "Dynamic Island" out of the animation menu.
+// Missing preferences reproduce the working 0.1.8 Island entrance.
+function fromIsland(){
+  const value=pref('island');
+  return value==null || !!value;
+}
+function animation(){
+  const value=pref('animation');
+  return value==='Soft Bounce'||value==='Glass Pill'?value:'Jelly';
 }
 function animate(view,mode) {
   const jelly=mode==="Jelly", glass=mode==="Glass Pill";
@@ -112,34 +118,43 @@ function keys(v,id,duration,tracks) {
   v.layer().addAnimation_forKey_(g,'bannerflux.'+id);
 }
 function unkey(v,id){action(()=>v.layer().removeAnimationForKey_('bannerflux.'+id));}
+function roundSurface(view,radius){
+  if(can(view,'setOpaque:'))view.setOpaque_(false);
+  view.setClipsToBounds_(true);
+  view.layer().setCornerRadius_(radius);
+}
 function pane(f,rgb,radius,bright=false,anchored=false) {
   const w=f[2], h=f[3], shell=box(f);
-  shell.setClipsToBounds_(true);shell.layer().setCornerRadius_(radius);
-  const effect=action(()=>{
-    const K=cls('UIGlassEffect');
-    return can(K,'effectWithStyle:')?K.effectWithStyle_(0):null;
-  }) || action(()=>cls('UIBlurEffect').effectWithStyle_(bright?1:2));
+  roundSurface(shell,radius);
+  // The glass renderer draws its own rim, independent of the shell's clip.
+  // Give it native rounded corners or use a clipped blur without that rim.
+  const corners=action(()=>{
+    const K=cls('UICornerConfiguration'), E=cls('UIVisualEffectView');
+    if(can(K,'capsuleConfigurationWithMaximumRadius:') && E.instancesRespondToSelector_('setCornerConfiguration:'))
+      return K.capsuleConfigurationWithMaximumRadius_(radius);
+  });
+  const glass=cls('UIGlassEffect');
+  const effect=(corners && can(glass,'effectWithStyle:') && action(()=>glass.effectWithStyle_(0)))
+    || action(()=>cls('UIBlurEffect').effectWithStyle_(bright?1:2));
   if(effect){
     const base=cls('UIVisualEffectView').alloc().initWithEffect_(effect);
     if(base){
       base.setFrame_([0,0,w,h]);base.setAutoresizingMask_(18);
+      roundSurface(base,radius);
+      if(corners && can(base,'setCornerConfiguration:'))base.setCornerConfiguration_(corners);
       base.setUserInteractionEnabled_(false);shell.addSubview_(base);
     }
   }
   const paper=bright?[.98,.99,1]:[.035,.045,.085];
   shell.setBackgroundColor_(rgba(paper,effect ? (anchored ? .15 : .50) : .98));
-  function wash(frame,c,a,resize) {
-    const v=box(frame);v.setBackgroundColor_(rgba(c,a));v.setAutoresizingMask_(resize);
+  function wash(c,a) {
+    const v=box([0,0,w,h]);v.setBackgroundColor_(rgba(c,a));v.setAutoresizingMask_(18);
     shell.addSubview_(v);return v;
   }
-  wash([0,0,w,h],paper,anchored ? .20 : (bright ? .43 : .39),18);
-  wash([0,0,w,h],rgb,anchored ? (bright ? .31 : .46) : (bright ? .15 : .225),18);
-  wash([0,0,w,1.2],[1,1,1],.46,2);
-  wash([0,1.2,w,2],rgb,.14,2);
-  wash([0,h-1.5,w,1.5],[1,1,1],.16,34);
-  const shine=wash([0,0,w*.27,1.8],[1,1,1],.78,2);
-  shine.layer().setOpacity_(0);
-  keys(shine,'glint',.79,[['transform.translation.x',[-w*.28,0,w*.2,w*.66,w]],['opacity',[0,.35,.8,.25,0]]]);
+  wash(paper,anchored ? .20 : (bright ? .43 : .39));
+  // Pulse the tint itself. Straight highlight strips leave square edges.
+  const tint=wash(rgb,anchored ? (bright ? .31 : .46) : (bright ? .15 : .225));
+  keys(tint,'glint',.79,[['opacity',[.8,1,.86,.97,1]]]);
   return shell;
 }
 // Only use measured portrait cutouts. Never guess an Island location on a notch,
@@ -153,7 +168,26 @@ function island(win){
 }
 // The stationary black center and the expanding surface share a window-space
 // coordinate system. Only the glass changes size. The text never scales.
-const openTime=.76, closeTime=.44;
+const closeTime=.44;
+// Keep the original Island motion as Jelly. Each profile starts at the same
+// cutout and reaches the same resting frame, without translating the text.
+const entrances={
+  'Soft Bounce':{
+    duration:.68,
+    wide:[0,.17,.49,.78,.96,1.009,.997,1,1,1,1],
+    tall:[0,.02,.14,.57,.96,1.087,.976,1.012,.998,1,1]
+  },
+  'Glass Pill':{
+    duration:.74,
+    wide:[0,.35,.88,1.018,.91,1.035,.96,1.015,.993,1,1],
+    tall:[0,.005,.048,.34,1.115,.91,1.038,.984,1.006,1,1]
+  },
+  Jelly:{
+    duration:.76,
+    wide:[0,.24,.69,.98,1.03,.91,1.026,.967,1.012,.995,1],
+    tall:[0,.008,.09,.54,1.16,.86,1.077,.961,1.021,.994,1]
+  }
+};
 function core(parent,cut) {
   const v=box(cut);
   v.layer().setCornerRadius_(cut[3]/2);
@@ -164,16 +198,14 @@ function core(parent,cut) {
 function bubbleFrame(cut,frame) {
   return [frame[0],cut[1],frame[2],frame[1]+frame[3]-cut[1]];
 }
-function morph(v,f,cut,reverse,shade=0) {
-  const duration=reverse?closeTime:openTime;
+function morph(v,f,cut,mode,reverse=false,shade=0) {
+  const profile=entrances[mode], duration=reverse?closeTime:profile.duration;
   // Width leads. The bottom stretches, squashes and rebounds while the top
   // edge remains exactly level with the cutout. Never stretch past the bezel.
   const phase=reverse ? [0,.10,.24,.42,.62,.78,.91,1]
                       : [0,.08,.18,.28,.39,.51,.62,.72,.82,.91,1];
-  const wide=reverse ? [1,.985,1.018,.86,.55,.22,.04,0]
-                     : [0,.24,.69,.98,1.03,.91,1.026,.967,1.012,.995,1];
-  const tall=reverse ? [1,1.045,.84,.46,.16,.035,0,0]
-                     : [0,.008,.09,.54,1.16,.86,1.077,.961,1.021,.994,1];
+  const wide=reverse ? [1,.985,1.018,.86,.55,.22,.04,0] : profile.wide;
+  const tall=reverse ? [1,1.045,.84,.46,.16,.035,0,0] : profile.tall;
   const sx=cut[2]/f[2], sy=cut[3]/f[3], edge=Number(v.layer().cornerRadius());
   const maxWidth=f[2]+Math.min(12,2*Math.max(0,f[0]-3));
   const widths=wide.map(p=>Math.min(maxWidth/f[2],sx+(1-sx)*p));
@@ -198,8 +230,8 @@ function morph(v,f,cut,reverse,shade=0) {
   if(reverse)v.layer().setOpacity_(0);
   return dark;
 }
-function reveal(v) {
-  keys(v,'reveal',openTime,[['opacity',[0,0,.52,1,1],[0,.38,.49,.61,1]]]);
+function reveal(v,mode) {
+  keys(v,'reveal',entrances[mode].duration,[['opacity',[0,0,.52,1,1],[0,.38,.49,.61,1]]]);
 }
 
 // JinSB can retain each unique whenGone target until the host goes away.
@@ -449,7 +481,10 @@ function forget(item){
   for(const k of ['translation.y','scale.x','scale.y','rotation.z'])unkey(item.look,k);
   for(const v of item.hidden)action(()=>v.setHidden_(false));
   if(item.hadBg===false)action(()=>item.platter.setBackgroundHidden_(false));
-  if(item.shadow!=null)action(()=>item.platter.layer().setShadowOpacity_(item.shadow));
+  for(const {layer,shadow,border} of item.edges){
+    if(shadow!=null && read(layer,'shadowOpacity')===0)action(()=>layer.setShadowOpacity_(shadow));
+    if(border!=null && read(layer,'borderWidth')===0)action(()=>layer.setBorderWidth_(border));
+  }
   restoreLines(item);
 }
 function background(item,frame){
@@ -487,10 +522,21 @@ function quietBackdrop(item){
     if(!item.hidden.some(u=>same(u,v)))item.hidden.push(v);
     v.setHidden_(true);
   }
-  const shade=read(platter.layer(),'shadowOpacity');
-  if(shade>0 && can(platter.layer(),'setShadowOpacity:')){
-    if(item.shadow==null)item.shadow=shade;
-    platter.layer().setShadowOpacity_(0);
+  // A transparent short-look wrapper can still outline its old rectangle.
+  // Limit this to the three banner containers, never their labels or icons.
+  for(const view of [platter,item.look,item.root]){
+    const layer=view.layer(), shadow=read(layer,'shadowOpacity'), border=read(layer,'borderWidth');
+    if(!(shadow>0 || border>0))continue;
+    let saved=item.edges.find(e=>same(e.layer,layer));
+    if(!saved){saved={layer};item.edges.push(saved);}
+    if(shadow>0 && can(layer,'setShadowOpacity:')){
+      if(saved.shadow==null)saved.shadow=shadow;
+      layer.setShadowOpacity_(0);
+    }
+    if(border>0 && can(layer,'setBorderWidth:')){
+      if(saved.border==null)saved.border=border;
+      layer.setBorderWidth_(0);
+    }
   }
 }
 // UIKit sometimes starts with the banner above the display or transformed
@@ -523,7 +569,7 @@ function layout(item){
   }
   const current=shell.frame();
   if(!current || next.some((n,i)=>Math.abs(n-current[i])>.5))shell.setFrame_(next);
-  if(item.mode==='Glass Pill')prepare(item,b,item.radius,item.rgb);
+  if(item.mode==='Glass Pill')prepare(item,next,item.radius,item.rgb);
 }
 
 // Only guard an attached, confirmed banner. A finite presentation-layer hold
@@ -568,7 +614,7 @@ function show(vc,early){
     }
     forget(prior);
   }
-  const mode=style(), cut=mode==='Dynamic Island'?island(win):null;
+  const mode=animation(), anchored=fromIsland(), cut=anchored?island(win):null;
   const animateNow=early && (!p || Date.now()<=p.until);
   if(cut && animateNow && p && !p.held){
     keys(root,'hold',.32,[['opacity',[0,0,1],[0,.88,1]]]);
@@ -579,7 +625,7 @@ function show(vc,early){
   const platter=child(look,v=>instance(v,'NCPlatterView')) || look;
   const b=platter.bounds();
   if(!rect(b)||b[2]<145||b[3]<30)return;
-  const item={vc,root,win,look,platter,id,requestKey,mode,cut,hidden:[],token:{}};
+  const item={vc,root,win,look,platter,id,requestKey,mode,anchored,cut,hidden:[],edges:[],token:{}};
   const frame=cut && target(item,b);
   // A half-laid-out thumbnail isn't a reason to commit to a stock entrance.
   if(cut && !frame && animateNow && p)return;
@@ -603,16 +649,16 @@ function show(vc,early){
     background(item,frame);
     if(frame && animateNow){
       item.openedAt=Date.now();
-      item.iris=morph(item.shell,frame,cut,false);
-      reveal(root);
+      item.iris=morph(item.shell,frame,cut,mode);
+      reveal(root,mode);
       const token=item.token;
-      after(openTime+.02,()=>guard(()=>{
+      after(entrances[mode].duration+.02,()=>guard(()=>{
         const live=records.find(r=>r.token===token);
         if(!live||live.leaving||live.superseded)return;
         endEntrance(live);layout(live);
       }));
-    }else if(animateNow && mode!=='Dynamic Island')animate(look,mode);
-    if(mode==='Glass Pill')prepare(item,b,item.radius,item.rgb);
+    }else if(animateNow && !anchored)animate(look,mode);
+    if(mode==='Glass Pill')prepare(item,frame||b,item.radius,item.rgb);
   }catch(_){
     forget(item);report('Using the standard banner on this layout.');
   }finally{finish(p);}
@@ -635,27 +681,34 @@ function leave(vc){
   const shown=item.iris && read(read(shell.layer(),'presentationLayer'),'frame');
   const shade=item.iris && read(read(item.iris.layer(),'presentationLayer'),'opacity');
   endEntrance(item);
-  const glass=mode==='Glass Pill';
   let o;
   try{
+    // An Island card extends above the stock platter. Fracture its entire
+    // resting silhouette, using the same frame that the user actually saw.
+    const batch=item.batch;
+    const f=batch && (item.cut?shell.frame():location(item));
+    const glass=f && batch.pieces && Math.abs(batch.w-f[2])<=2 && Math.abs(batch.h-f[3])<=2;
+    if(item.cut && (!fx || fx.owner!==token || !island(win)))return;
     if(glass){
-      const f=location(item), batch=item.batch;
-      if(!f||!batch||!batch.pieces||Math.abs(batch.w-f[2])>2||Math.abs(batch.h-f[3])>2)return;
       o=stage(win,token);
       if(!o)return;
       o.root.setFrame_(f);
       if(!scatter(o.root,batch))throw Error('incomplete fracture');
+      if(item.cut){
+        const [x,y,w,h]=item.cut;
+        core(o.root,[x-f[0],y-f[1],w,h]);
+      }
     }else{
-      if(!item.cut||!fx||fx.owner!==token||!island(win))return;
+      if(!item.cut)return;
       o=fx;
       if(rect(shown)&&shown[2]>=item.cut[2]&&shown[3]>=item.cut[3]&&Math.abs(shown[1]-item.cut[1])<1){
         shell.setFrame_(shown);
         shell.layer().setCornerRadius_(Math.min(shown[3]/2,item.radius));
       }
-      morph(shell,shell.frame(),item.cut,true,Number.isFinite(shade)?shade:0);
+      morph(shell,shell.frame(),item.cut,mode,true,Number.isFinite(shade)?shade:0);
     }
     // A notification dismissed before its text appeared must not flash on exit.
-    const visible=item.openedAt==null || (Date.now()-item.openedAt)/1000>=openTime*.61;
+    const visible=item.openedAt==null || (Date.now()-item.openedAt)/1000>=entrances[mode].duration*.61;
     keys(root,'leave',.76,[['opacity',[visible?1:0,0,0],[0,glass ? .065 : .13,1]]]);
     item.returning=true;
     after(glass?1.72:closeTime+.02,()=>disposeFx(o));
@@ -705,12 +758,14 @@ function preview(){
   const o=stage(host,null);
   if(!o)return;
   try{
-    const mode=style(), sample=colors[cursor], rgb=sample.slice(2);
-    const cut=mode==='Dynamic Island'?island(host):null;
+    const mode=animation(), anchored=fromIsland(), sample=colors[cursor], rgb=sample.slice(2);
+    o.mode=mode;o.anchored=anchored;
+    const cut=anchored?island(host):null;
     const width=host.bounds()[2], w=Math.min(width-24,420);
     const body=[(width-w)/2,cut?cut[1]+cut[3]+10:62,w,74];
     const frame=cut?bubbleFrame(cut,body):body;
-    const card=pane(frame,rgb,cut?Math.min(44,frame[3]/2):28,false,!!cut);
+    const radius=cut?Math.min(44,frame[3]/2):28;
+    const card=pane(frame,rgb,radius,false,!!cut);
     card.setOverrideUserInterfaceStyle_(2);
     const lines=box(cut?body:[0,0,w,74]);
     const img=iconFor(sample[0]), left=img?72:22;
@@ -732,26 +787,27 @@ function preview(){
     if(cut){
       core(o.root,cut);
       o.root.addSubview_(lines);
-      morph(card,frame,cut,false);
-      reveal(lines);
-    }else if(mode!=='Dynamic Island')animate(card,mode);
+      morph(card,frame,cut,mode);
+      reveal(lines,mode);
+    }else if(!anchored)animate(card,mode);
     else keys(card,'arrive',.22,[['opacity',[0,1]]]);
-    if(mode==='Glass Pill')prepare(o,frame,28,rgb);
+    if(mode==='Glass Pill')prepare(o,frame,radius,rgb);
     previewWindow.w.setHidden_(false);cursor=(cursor+1)%colors.length;
-    after((mode==='Dynamic Island'||mode==='Glass Pill')?2.35:3,()=>{
+    after((anchored||mode==='Glass Pill')?2.35:3,()=>{
       if(fx!==o||!enabled)return;
       try{
         if(asleep()){disposeFx(o);return;}
-        const exit=mode==='Dynamic Island'?island(host):null;
-        if(exit && cut){
+        const exit=cut && island(host);
+        if(cut && !exit){disposeFx(o);return;}
+        if(mode==='Glass Pill' && o.batch && o.batch.pieces){
+          const tray=box(frame);o.root.insertSubview_atIndex_(tray,0);
+          if(!scatter(tray,o.batch)){disposeFx(o);return;}
+          detach(lines);detach(card);after(1.72,()=>disposeFx(o));
+        }else if(exit){
           keys(lines,'letters',closeTime,[['opacity',[1,0,0],[0,.23,1]]]);
           lines.layer().setOpacity_(0);
-          morph(card,frame,exit,true);
+          morph(card,frame,exit,mode,true);
           after(closeTime+.02,()=>disposeFx(o));
-        }else if(mode==='Glass Pill'){
-          const tray=box(frame);o.root.addSubview_(tray);
-          if(!scatter(tray,o.batch)){disposeFx(o);return;}
-          detach(card);after(1.72,()=>disposeFx(o));
         }else{
           keys(card,'close',.24,[['opacity',[1,.54,0]],['transform.translation.y',[0,-24,-105]]]);
           card.layer().setOpacity_(0);
@@ -806,10 +862,11 @@ watch('SBBacklightController','_notifyObserversDidTransitionToBacklightState:sou
 onPrefs(()=>{
   const value=!!pref('test'), changed=value!==last;last=value;
   guard(()=>{
+    if(fx && fx.preview && (fx.mode!==animation()||fx.anchored!==fromIsland()))disposeFx();
     for(const item of records.slice()){
       if(item.leaving||item.superseded)continue;
       if(pref('expand')===false)restoreLines(item,true);
-      if(item.mode!==style()){
+      if(item.mode!==animation()||item.anchored!==fromIsland()){
         forget(item);show(item.vc,false);
       }
     }
