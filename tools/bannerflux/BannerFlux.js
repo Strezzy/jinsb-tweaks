@@ -1,4 +1,4 @@
-// Banner Flux 1.0.0 • Strezzy / JinSB
+// Jelly 1.0.1 • Strezzy / JinSB
 // SPDX-License-Identifier: GPL-3.0-only
 // Only decorates an existing, visible banner. iOS owns all notification data,
 // delivery, dismissal, gestures and navigation. The preview uses synthetic text.
@@ -16,7 +16,7 @@ const nameOf=o=>String(read(o,'class')||'');
 const instance=(v,name)=>action(()=>{const K=cls(name);return K && v.isKindOfClass_(K);},false);
 const rect=r=>r && r.length===4 && r.every(Number.isFinite) && r[2]>0 && r[3]>0;
 const rgba=(col,opacity=1)=>C.colorWithRed_green_blue_alpha_(col[0],col[1],col[2],opacity);
-const report=s=>{if(!warned.has(s)){warned.add(s);log('Banner Flux: '+s);}};
+const report=s=>{if(!warned.has(s)){warned.add(s);log('Jelly: '+s);}};
 const detach=v=>{if(v)action(()=>v.removeFromSuperview());};
 function guard(fn) {
   if(busy || !enabled)return;
@@ -190,15 +190,15 @@ function pane(f,rgb,radius,bright=false) {
 }
 // Only use measured portrait cutouts. Never guess an Island location on a notch,
 // rotated display, compact window, or when the display APIs are unavailable.
-function island(win){
+function island(win,b=read(win,'bounds')){
   const screen=read(win,'screen') || read(read(win,'windowScene'),'screen') || read(cls('UIScreen'),'mainScreen');
-  const r=read(read(screen,'_exclusionArea'),'rect'), b=read(win,'bounds');
+  const r=read(read(screen,'_exclusionArea'),'rect');
   if(!rect(r)||!rect(b)||b[2]>=b[3]||r[1]<3||r[1]>38||r[2]<60||r[2]>195||
      r[3]<15||r[3]>60||Math.abs(r[0]+r[2]/2-b[2]/2)>10)return null;
   return r;
 }
-function sameIsland(win,cut){
-  const r=island(win);
+function sameIsland(win,cut,b){
+  const r=island(win,b);
   return !!r && r.every((v,i)=>Math.abs(v-cut[i])<=.5);
 }
 // The stationary black center and the expanding surface share window coordinates.
@@ -554,11 +554,13 @@ function slingshot(poses,cut,out,piece){
     const a=poses[i-1][0], b=poses[i][0], n=Math.ceil((b-a)*64);
     for(let j=1;j<=n;j++)ts.push(j===n?b:mix(a,b,j/n));
   }
+  const samples=ts.map(t=>samplePose(poses,t));
+  const birth=out ? .675 : .365, release=samplePose(poses,birth);
   for(const side of [-1,1]){
     const band=[],socket=[],hook=[];
     let lastAngle=Math.PI/2;
-    for(const t of ts){
-      const [,cx,cy,width,height,a]=samplePose(poses,t);
+    for(let i=0;i<ts.length;i++){
+      const t=ts[i], [,cx,cy,width,height,a]=samples[i];
       const k=out?ease((t-.205)/.185)*(1-ease((t-.764)/.105)):
         ease((t-.018)/.085)*(1-ease((t-.38)/.07));
       const dx=side*width*.465, dy=-height*.064;
@@ -581,8 +583,7 @@ function slingshot(poses,cut,out,piece){
     piece('socket',17,17,ts,socket,{profile:'bead'});
     piece('hook',20,32,ts,hook,{profile:'hook'});
     // Tiny drops detach at the moment the tension releases.
-    const birth=out ? .675 : .365;
-    const [,cx,cy,width]=samplePose(poses,birth);
+    const [,cx,cy,width]=release;
     for(let i=0;i<3;i++){
       const size=(8.4-1.8*i)*u;
       const times=[0,birth,birth+.021,birth+.067,birth+.124,birth+.193,birth+.257,1];
@@ -753,10 +754,10 @@ function gel(v,shape,rgb,width,height,radius){
     else maps=null;
   }
   // A clipped gradient and soft rim still work without template images.
-  const rim=rgba([.91,.97,1],panel ? .62 : .51);
   if(panel || !maps){
-    layer.setCornerRadius_(radius);
+    if(!panel)layer.setCornerRadius_(radius);
     if(can(layer,'setBorderColor:') && can(layer,'setBorderWidth:')){
+      const rim=rgba([.91,.97,1],panel ? .62 : .51);
       layer.setBorderColor_(rim.CGColor());layer.setBorderWidth_(.7);
     }
   }
@@ -847,11 +848,12 @@ function accents(o,mode,f,cut,rgb,out,poses,interrupted=false){
     // The trailing sections crest later than the leading edge. Merge their
     // overlapping rounded ends into the real surface before revealing text.
     const ts=Array.from({length:23},(_,i)=>i/22);
+    const samples=ts.map(t=>samplePose(poses,t));
     const wide=Math.min(w*.32,Math.max(64,h*1.13));
     for(let i=0;i<10;i++){
       const side=i/4.5-1;
-      const frames=ts.map(t=>{
-        const [,x,y,width,height,angle]=samplePose(poses,t);
+      const frames=ts.map((t,j)=>{
+        const [,x,y,width,height,angle]=samples[j];
         const k=out?clamp01(t/.26)*clamp01((1-t)/.21):clamp01(t/.19)*clamp01((.63-t)/.3);
         const dx=side*(w-wide)/2*width/w, phase=4.85*side-17*t;
         const bend=(out?22:27)*k*Math.sin(phase);
@@ -880,9 +882,10 @@ function accents(o,mode,f,cut,rgb,out,poses,interrupted=false){
     }
     for(let i=1;i<=3;i++){
       const d=31-i*4;
+      const trail=ts.map(t=>samplePose(poses,Math.max(0,t-i*.019)));
       part('trail',d,d,d/2,[
-        ['position.x',ts.map(t=>samplePose(poses,Math.max(0,t-i*.019))[1]),ts],
-        ['position.y',ts.map(t=>samplePose(poses,Math.max(0,t-i*.019))[2]),ts],
+        ['position.x',trail.map(p=>p[1]),ts],
+        ['position.y',trail.map(p=>p[2]),ts],
         ['opacity',ts.map(t=>t===0||t===1?0:(.52-i*.11)*(out?clamp01((t-.16)/.18):clamp01((.55-t)/.2))),ts]
       ],'light');
     }
@@ -1322,9 +1325,9 @@ function positionCompact(item){
   move(icon,rows.icon);move(title,rows.title,rtl?2:0);
   move(date,rows.date,rtl?0:2);move(body,rows.body,rtl?2:0);
 }
-function location(item){
+function location(item,b,screen){
   const {win,platter}=item;
-  const f=platter.convertRect_toView_(platter.bounds(),win), screen=win.bounds();
+  const f=platter.convertRect_toView_(b,win);
   if(!rect(f)||!rect(screen)||f[2]<145||f[3]<30||f[2]>screen[2]+4||f[3]>screen[3]*.85||
       f[1]<-1||f[1]>screen[3]*.46||Math.abs(f[0]+f[2]/2-screen[2]/2)>40)return null;
   return f;
@@ -1415,17 +1418,17 @@ function quietBackdrop(item){
 }
 // UIKit sometimes starts with the banner above the display or transformed
 // into a thumbnail. Use its unscaled bounds immediately in that case.
-function target(item,b){
-  const {cut,win}=item, width=win.bounds()[2];
+function target(item,b,screen){
+  const {cut}=item, width=screen[2];
   if(b[2]<=cut[2]||b[2]>width+4||b[2]<width*.65)return null;
-  const f=location(item);
+  const f=location(item,b,screen);
   const bottom=cut[1]+cut[3];
   const placed=f && Math.abs(f[2]-b[2])<2 && f[1]>=bottom-2 && f[1]<bottom+48;
   const left=(width-b[2])/2, y=placed?f[1]:bottom+8;
   const parts=action(()=>compactParts(item));
   if(parts){
-    const h=item.expandedHeight || action(()=>parts.body.v.sizeThatFits_([messageWidth(b[2]),win.bounds()[3]])[1]);
-    const rows=Number.isFinite(h) && h>0 && h<win.bounds()[3]*.8 && compactRows(left,b[2],cut,h,parts.rtl,parts.header);
+    const h=item.expandedHeight || action(()=>parts.body.v.sizeThatFits_([messageWidth(b[2]),screen[3]])[1]);
+    const rows=Number.isFinite(h) && h>0 && h<screen[3]*.8 && compactRows(left,b[2],cut,h,parts.rtl,parts.header);
     if(rows){
       parts.dx=left-(placed?f[0]:left)+b[0];
       parts.dy=cut[1]-y+b[1];
@@ -1445,8 +1448,9 @@ function layout(item){
   }
   const b=platter.bounds();
   if(!rect(b))return;
-  if(!sameIsland(win,item.cut)){forget(item);return;}
-  const next=target(item,b);
+  const screen=read(win,'bounds');
+  if(!sameIsland(win,item.cut,screen)){forget(item);return;}
+  const next=target(item,b,screen);
   if(!next){forget(item);return;}
   try{positionCompact(item);}catch(_){forget(item);return;}
   // Freeze model dimensions until the last anchored keyframe.
@@ -1469,13 +1473,16 @@ function finish(p) {
   if(p.held)unkey(p.held,'hold');
 }
 function begin(vc) {
-  if(!record(vc)&&!waiting(vc)){
-    if(pending.length>=3)finish(pending[0]);
-    const ticket={};
-    pending.push({vc,ticket,until:Date.now()+270});
-    after(.36,()=>finish(pending.find(p=>p.ticket===ticket)));
+  if(record(vc)||waiting(vc))return show(vc,true);
+  if(pending.length>=3)finish(pending[0]);
+  const ticket={}, start=Date.now();
+  pending.push({vc,ticket,until:start+270});
+  try{show(vc,true);}finally{
+    // Only an unfinished first layout needs a timeout. Keep the original deadline.
+    if(pending.some(p=>p.ticket===ticket)){
+      after(Math.max(0,start+360-Date.now())/1000,()=>finish(pending.find(p=>p.ticket===ticket)));
+    }
   }
-  show(vc,true);
 }
 function show(vc,early,previous=null){
   const root=read(vc,'viewIfLoaded'), win=read(root,'window');
@@ -1502,7 +1509,7 @@ function show(vc,early,previous=null){
     }
     forget(prior);
   }
-  const cut=island(win);
+  const screen=read(win,'bounds'), cut=island(win,screen);
   if(!cut){finish(p);return;}
   const choice=animation();
   const animateNow=early && (!p || Date.now()<=p.until);
@@ -1517,7 +1524,7 @@ function show(vc,early,previous=null){
   if(!rect(b)||b[2]<145||b[3]<30)return;
   for(const older of records.slice())if(same(older.look,look))forget(older);
   const item={vc,root,win,look,platter,id,requestKey,choice,cut,hidden:[],edges:[],token:{}};
-  const frame=target(item,b);
+  const frame=target(item,b,screen);
   if(!frame){
     // Wait for a real layout, then leave unsupported layouts to UIKit.
     if(!animateNow)finish(p);
@@ -1780,6 +1787,7 @@ watch(kind,'viewDidLayoutSubviews',vc=>{
 });
 // A native content-only layout can put labels back without laying out its VC.
 watch('NCNotificationSeamlessContentView','layoutSubviews',v=>{
+  if(!records.length)return;
   const item=records.find(r=>r.compact && same(r.compact.content,v));
   if(item && !item.leaving && !item.superseded)layout(item);
 });

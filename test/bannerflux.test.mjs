@@ -1063,9 +1063,9 @@ test('changing an obsolete preference, animation or height on an existing notifi
 test('the Animations release includes the editable script and a square PNG package icon', () => {
   assert.ok(pkg.script===readFileSync(new URL('../tools/bannerflux/BannerFlux.js',import.meta.url),'utf8'),
     'Rebuild the package after changing the script');
-  assert.ok(pkg.script.startsWith('// Banner Flux '+pkg.version+' '));
+  assert.ok(pkg.script.startsWith('// Jelly '+pkg.version+' '));
   assert.equal(pkg.section,'Animations');
-  assert.equal(pkg.name,'Banner Flux');
+  assert.equal(pkg.name,'Jelly');
   assert.doesNotMatch(pkg.description,/alpha|work in progress|classic/i);
   const icon = Buffer.from(pkg.iconData,'base64');
   assert.ok(icon.equals(readFileSync(new URL('../tools/bannerflux/icon.png',import.meta.url))),
@@ -1073,6 +1073,47 @@ test('the Animations release includes the editable script and a square PNG packa
   assert.equal(icon.subarray(0,8).toString('hex'),'89504e470d0a1a0a');
   assert.equal(icon.readUInt32BE(16),icon.readUInt32BE(20));
   assert.ok(icon.readUInt32BE(16)>=100);
+});
+
+test('a ready banner skips the pending timeout and measures its window once per layout', () => {
+  const p=phone(), b=p.banner({lines:1});
+  b.show();
+  assert.ok(!p.timers.some(t=>t.at===360));
+  p.tick(2);
+  assert.equal(p.timers.length,0);
+  const bounds=p.win.bounds.bind(p.win);
+  let reads=0;
+  p.win.bounds=()=>{reads++;return bounds();};
+  b.fire('viewDidLayoutSubviews');
+  assert.equal(reads,1);
+  b.hide();
+  restored(b);
+  idle(p);
+});
+
+test('a rejected host never schedules pending cleanup', () => {
+  const p=phone({host:'SBCoverSheetWindow'}), b=p.banner();
+  b.show();
+  assert.equal(p.timers.length,0);
+  b.hide();
+  restored(b);
+  idle(p);
+});
+
+test('an unfinished banner still releases its hold on the original deadline', () => {
+  const p=phone(), b=p.banner();
+  b.platter.setFrame_([0,0,0,0]);
+  b.fire('viewWillAppear:',true);
+  p.tick(.1);
+  b.fire('viewIsAppearing:',true);
+  assert.deepEqual(p.timers.map(t=>t.at),[360]);
+  assert.ok(b.root.layer().animations.has('bannerflux.hold'));
+  p.tick(.26);
+  assert.equal(p.timers.length,0);
+  assert.equal(b.root.layer().animations.size,0);
+  b.hide();
+  restored(b);
+  idle(p);
 });
 
 test('a swipe during the pop retracts from the displayed size and shade', () => {
