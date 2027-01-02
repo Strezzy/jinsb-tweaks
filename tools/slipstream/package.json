@@ -2,9 +2,9 @@
   "id": "io.github.strezzy.slipstream",
   "name": "Slipstream (Beta)",
   "author": "Strezzy",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "section": "Work in Progress, Don’t Download",
-  "description": "Swipe an app card into a reactive Dynamic Island. Six animations with synchronized haptics. Inspired by Swallow by Billie. iOS handles dismissal.",
+  "description": "Swipe an app card into a reactive Dynamic Island. Eleven animations with synchronized haptics. Inspired by Swallow by Billie. iOS handles dismissal.",
   "prefs": [
     {
       "key": "animation",
@@ -17,6 +17,11 @@
         "Fold",
         "Vortex",
         "Noodles",
+        "Liquid",
+        "Ink",
+        "Burn",
+        "Shatter",
+        "Smoke",
         "Random",
         "Pick in Switcher"
       ],
@@ -41,11 +46,11 @@
     },
     {
       "kind": "note",
-      "title": "Random rotates through six effects without immediate repeats. Haptics follow each animation at the selected speed."
+      "title": "Random rotates through eleven effects without immediate repeats. Haptics follow each animation at the selected speed."
     },
     {
       "kind": "note",
-      "title": "Pick in Switcher adds an effect picker below the cards in portrait. Use it if JinSB stops sending settings. The selection lasts for this session."
+      "title": "Pick in Switcher adds a picker below the cards in portrait. Swipe it sideways for all eleven effects. Your selection lasts for this session."
     },
     {
       "key": "diagnostics",

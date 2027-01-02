@@ -48,6 +48,14 @@ function phone(options={}) {
     isKindOfClass_(c){return c.name===this.name||c.name==='UIView'||(c.name==='UIWindow'&&this===win);}
     initWithFrame_(r){this.setFrame_(r);return this;}
     initWithItems_(labels){this.labels=Array.from(labels);return this;}
+    initWithImage_(image){this.image=image;return this;}
+    setMaskView_(mask){this.maskView=mask;}
+    setMask_(layer){this.mask=layer;}
+    addSublayer_(layer){(this.sublayers??=[]).push(layer);}
+    setPath_(points){this.points=points;}
+    setFillColor_(color){this.fill=color;}
+    setStrokeColor_(color){this.stroke=color;}
+    setLineWidth_(value){this.lineWidth=value;}
     setSelectedSegmentIndex_(i){this.index=i;}
     selectedSegmentIndex(){return this.index;}
     isHidden(){return this.hidden();}
@@ -81,6 +89,7 @@ function phone(options={}) {
   }
   Object.assign(View.prototype,bridge);
   for(const key of ('frame hidden alpha opacity opaque clipsToBounds masksToBounds cornerRadius backgroundColor windowLevel '+
+    'scrollsToTop directionalLockEnabled showsVerticalScrollIndicator contentSize contentOffset '+
     'transform userInteractionEnabled accessibilityElementsHidden shadowOpacity borderWidth borderColor').split(' ')){
     View.prototype[key]=function(){return this.props[key];};
     View.prototype['set'+key[0].toUpperCase()+key.slice(1)+'_']=function(v){this.props[key]=Array.isArray(v)?Array.from(v):v;};
@@ -98,6 +107,11 @@ function phone(options={}) {
     setDuration_(d){this.duration=d;},setAnimations_(a){this.tracks=Array.from(a);}});
   const shared=m=>({sharedInstance:()=>object(m)});
   const classes={
+    NSData:{alloc:()=>({initWithBase64EncodedString_options_:s=>Buffer.from(s,'base64')})},
+    UIImage:{imageWithData_:data=>data},
+    CAShapeLayer:{layer:()=>make('CAShapeLayer')},
+    UIBezierPath:{bezierPath:()=>({pts:[],moveToPoint_(p){this.pts.push(p);},addLineToPoint_(p){this.pts.push(p);},
+      closePath(){this.closed=true;},CGPath(){return this.pts;}})},
     SBLockScreenManager:shared({isUILocked:()=>locked,isLockScreenVisible:()=>locked}),
     SBBacklightController:shared({screenIsOn:()=>lit}),
     UIScreen:{mainScreen:()=>screen},UIApplication:{sharedApplication:()=>object({keyWindow:()=>win,windows:()=>[win]})},
@@ -147,7 +161,7 @@ const drag='scrollViewDidEndDragging:willDecelerate:';
 const coast='scrollViewWillBeginDecelerating:';
 const release=b=>b.fire(drag,b.scroll,true);
 const cover='slipstream.cover';
-const names=['Glitch','Genie','Pixels','Fold','Vortex','Noodles'];
+const names=['Glitch','Genie','Pixels','Fold','Vortex','Noodles','Liquid','Ink','Burn','Shatter','Smoke'];
 const groups=(p,id)=>p.animations.filter(a=>a.key==='slipstream.'+id);
 const key=(a,k)=>a.animation.tracks.find(t=>t.path===k);
 const approx=(a,b)=>assert.ok(Math.abs(a-b)<1e-6,a+' != '+b);
@@ -158,6 +172,10 @@ function clean(p){
   assert.ok(!walk(p.win).some(v=>v.name==='Snapshot'||v.name==='UIView'));
   for(const [dock] of p.gone){
     assert.equal(dock.superview(),null);
+    if(dock.name==='UIScrollView'){
+      assert.deepEqual(dock.children.map(v=>v.name),['UISegmentedControl']);
+      continue;
+    }
     assert.equal(dock.children.length,0);
   }
 }
@@ -444,7 +462,7 @@ test('speed affects duration only and diagnostics are opt-in',()=>{
   }
 });
 
-const variants={Pixels:24,Fold:8,Vortex:24,Noodles:24};
+const variants={Pixels:24,Fold:8,Vortex:24,Noodles:24,Liquid:24};
 for(const [animation,count] of Object.entries(variants)){
   test(animation+' tiles only the visible page and reaches the Island',()=>{
     for(const frame of [[68,40,266,578],[55,-480,284,560],[-58,30,260,558],[145,360,282,600]]){
@@ -492,7 +510,7 @@ for(const [animation,count] of Object.entries(variants)){
   });
 }
 
-test('six different Island reactions start and end at the sensor and track each speed',()=>{
+test('all eleven Island reactions start and end at the sensor and track each speed',()=>{
   const shapes=new Set();
   for(const animation of names){
     let normal=null;
@@ -540,7 +558,7 @@ test('six different Island reactions start and end at the sensor and track each 
       }
     }
   }
-  assert.equal(shapes.size,6);
+  assert.equal(shapes.size,names.length);
 });
 
 test('each pixel wave pulses the Island as its six tiles arrive',()=>{
@@ -622,7 +640,7 @@ function transition(p,mode,phase='End'){
   p.controller.viewIfLoaded=()=>p.win;
   assert.equal(p.invoke(p.controller.name,sel,p.controller,null,ctx),p.sentinel);
 }
-const picker=p=>p.win.children.find(v=>v.name==='UISegmentedControl');
+const picker=p=>walk(p.win).find(v=>v.name==='UISegmentedControl');
 test('optional native picker works on the next swipe with no host update and yields to settings',()=>{
   const p=phone();
   transition(p,2);
@@ -671,5 +689,161 @@ test('picker is removed on lock, exit and disable, and absent on unsupported lay
     p.lock(false);p.screenOn(true);p.toggle(true);
   }
   assert.equal(p.gone.length,1);
+  clean(p);
+});
+
+test('eleven effects fit in a scrolling picker and the selected end stays visible on reopen',()=>{
+  const p=phone({width:375,prefs:{animation:'Pick in Switcher'}});
+  transition(p,2);
+  const control=picker(p), strip=control.superview();
+  assert.equal(strip.name,'UIScrollView');
+  assert.equal(strip.scrollsToTop(),false);
+  assert.equal(strip.clipsToBounds(),true);
+  assert.equal(strip.directionalLockEnabled(),true);
+  assert.ok(strip.userInteractionEnabled());
+  assert.ok(strip.frame()[2]<375);
+  assert.equal(strip.contentSize()[0],control.frame()[2]);
+  assert.ok(control.frame()[2]/names.length>=75);
+  assert.equal(strip.contentOffset()[0],0);
+  control.setSelectedSegmentIndex_(names.indexOf('Smoke'));
+  p.card().kill();
+  assert.equal(groups(p,'Smoke').length,1);
+  transition(p,1,'Begin');transition(p,2);
+  assert.equal(picker(p),control);
+  assert.equal(control.selectedSegmentIndex(),10);
+  assert.equal(strip.contentOffset()[0]+strip.frame()[2],strip.contentSize()[0]);
+  p.toggle(false);
+  clean(p);
+});
+
+const added=['Liquid','Ink','Burn','Shatter','Smoke'];
+test('each animation has an independent impact pattern and all six original choices still work',()=>{
+  const rhythms=new Set();
+  for(const animation of names){
+    const p=phone({prefs:{animation,haptics:true}});
+    p.card().kill();
+    const duration=groups(p,animation)[0].animation.duration;
+    clean(p);
+    assert.ok(p.pulses.every(s=>s.at<duration*1000));
+    const pattern=p.pulses.map(s=>[Math.round(s.at/duration),s.strength]);
+    rhythms.add(JSON.stringify(pattern));
+    if(animation==='Smoke')assert.ok(p.pulses.every(s=>s.strength<.3));
+    if(animation==='Shatter')assert.ok(p.pulses[0].strength>.8);
+  }
+  assert.equal(rhythms.size,11);
+});
+
+test('Shatter masks partition the visible card and finish inside the Island',()=>{
+  for(const frame of [[68,40,266,578],[68,-461,266,578],[-75,95,292,631],[211,375,240,520]]){
+    const p=phone({prefs:{animation:'Shatter'}}), b=p.card({frame});
+    b.kill();
+    const [x,y,w,h]=frame, area=(Math.min(x+w,402)-Math.max(0,x))*(Math.min(y+h,874)-Math.max(0,y));
+    const shards=groups(p,'Shatter');
+    assert.equal(shards.length,18);
+    assert.equal(groups(p,'glint').length,18);
+    let covered=0;
+    for(const [i,a] of shards.entries()){
+      const panel=a.layer, [,,width,height]=panel.view.frame();
+      const pts=panel.mask.points;
+      assert.ok(pts.length>=3 && pts.length<=5);
+      assert.equal(panel.sublayers.length,1);
+      assert.equal(panel.sublayers[0].fill[3]===0,i%2===0);
+      let twice=0;
+      const get=k=>key(a,k).values.at(-1);
+      const rot=get('transform.rotation.z'), sx=get('transform.scale.x'), sy=get('transform.scale.y');
+      pts.forEach(([px,py],j)=>{
+        assert.ok(px>=-1e-6 && px<=width+1e-6 && py>=-1e-6 && py<=height+1e-6);
+        const [qx,qy]=pts[(j+1)%pts.length];
+        twice+=px*qy-py*qx;
+        const u=(px-width/2)*sx,v=(py-height/2)*sy;
+        const fx=get('position.x')+u*Math.cos(rot)-v*Math.sin(rot);
+        const fy=get('position.y')+u*Math.sin(rot)+v*Math.cos(rot);
+        assert.ok(Math.abs(fx-201)<63&&Math.abs(fy-29.5)<18.5);
+      });
+      assert.ok(Math.abs(twice)>0);
+      covered+=Math.abs(twice)/2;
+      approx(get('opacity'),0);
+    }
+    approx(covered,area);
+    clean(p);
+  }
+});
+
+test('Ink, Burn and Smoke use one visible page crop, and their particles expire with the card',()=>{
+  for(const [animation,id,n] of [['Ink','inkDrop',9],['Burn','sparks',18],['Smoke','plume',15]]){
+    const p=phone({prefs:{animation}}), b=p.card({frame:[-21,-304,266,578]});
+    b.kill();
+    assert.equal(p.snapshots.length,2);
+    assert.deepEqual(p.snapshots[1].rect,[21,304,245,274]);
+    const card=groups(p,animation)[0];
+    assert.equal(key(card,'opacity').values[0],1);
+    assert.equal(key(card,'opacity').values.at(-1),0);
+    if(animation==='Ink'){
+      assert.equal(groups(p,'ink').length,1);
+      assert.equal(groups(p,'spout').length,1);
+    }else{
+      const mask=groups(p,'front')[0];
+      assert.equal(mask.layer.view,card.layer.view.maskView);
+      const track=key(mask,'position.y').values;
+      assert.equal(track[0]>track.at(-1),animation==='Burn');
+    }
+    const parts=groups(p,id);
+    assert.equal(parts.length,n);
+    for(const a of parts){
+      assert.equal(a.animation.duration,card.animation.duration);
+      assert.equal(key(a,'opacity').values[0],0);
+      approx(key(a,'opacity').values.at(-1),0);
+      assert.ok(key(a,'opacity').values.some(v=>v>.5));
+      assert.ok(a.layer.view.image.equals(parts[0].layer.view.image));
+    }
+    assert.equal(p.haptics,0);
+    clean(p);
+  }
+});
+
+test('all new modes handle a quick catch, switch off, lock or exit without a second impact',()=>{
+  for(const animation of added)for(const cancel of ['grab','off','lock','exit']){
+    const p=phone({prefs:{animation,haptics:true}}), b=p.card({committed:true});
+    release(b);
+    p.tick(.29);
+    const count=p.pulses.length;
+    assert.ok(count>0);
+    if(cancel==='grab')b.fire('scrollViewWillBeginDragging:',b.scroll);
+    if(cancel==='off')p.toggle(false);
+    if(cancel==='lock')p.lock(true);
+    if(cancel==='exit')p.invoke(p.controller.name,'viewWillDisappear:',p.controller,true);
+    assert.equal(p.gone[0][0].window(),null);
+    assert.equal(b.container.layer().animations.size,0);
+    clean(p);
+    assert.equal(p.pulses.length,count);
+  }
+});
+
+test('no artwork or unsupported masking keeps native closure and no haptics',()=>{
+  for(const animation of added){
+    const missing=animation==='Shatter'?['CAShapeLayer']:['UIImage'];
+    const p=phone({prefs:{animation,haptics:true},missing}), b=p.card();
+    assert.equal(b.kill(2),p.sentinel);
+    assert.equal(p.calls.length,1);
+    assert.equal(p.timers.length+p.haptics,0);
+    assert.equal(groups(p,'cover').length,0);
+    clean(p);
+  }
+});
+
+test('Random selects every new effect and never repeats the previous one',()=>{
+  const p=phone({prefs:{animation:'Random'}}), seen=new Set();
+  let previous;
+  for(let i=0;i<65;i++){
+    const first=p.animations.length;
+    p.card().kill();
+    const selected=p.animations.slice(first).find(a=>names.includes(a.key.slice(11)));
+    assert.ok(selected);
+    assert.notEqual(selected.key,previous);
+    previous=selected.key;
+    seen.add(previous.slice(11));
+    p.tick(1.2);
+  }
+  assert.deepEqual([...seen].sort(),[...names].sort());
   clean(p);
 });
