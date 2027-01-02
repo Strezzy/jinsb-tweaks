@@ -10,11 +10,18 @@ import { inflateSync } from 'node:zlib';
 const feed = JSON.parse(readFileSync(new URL('../repo.json', import.meta.url), 'utf8'));
 const pkg = feed.packages.find(p => p.id === 'io.github.strezzy.bannerflux');
 const script = process.env.BANNER_FLUX_SOURCE ? readFileSync(process.env.BANNER_FLUX_SOURCE, 'utf8') : pkg.script;
-const effects = ['Glass Pill','Jelly'];
-const combinations = [false,true].flatMap(island => effects.map(animation => ({island, animation})));
-const newEffects = ['Taffy','Water Balloon','Magnets','Slinky','Ricochet','Bubble Bath','Shockwave','Whiplash'];
-const newCombinations = [false,true].flatMap(island => newEffects.map(animation => ({island, animation})));
-const glassModes = combinations.filter(c => c.animation === 'Glass Pill');
+const jellyEffects = ['Glass Pill','Jelly'];
+const jellyCases = jellyEffects.map(animation => ({animation}));
+const parts = {
+  Taffy:{taffy:2,capsule:1}, 'Water Balloon':{drop:[8,10],capsule:1}, Magnets:{magnet:2,spark:6},
+  Slinky:{spring:5}, Ricochet:{trail:3,tether:1,capsule:1}, 'Bubble Bath':{bubble:10},
+  Shockwave:{ring:3}, Whiplash:{wave:10}, Slingshot:{capsule:1,band:2,hook:2,socket:2,pearl:6},
+  Domino:{domino:12}, Confetti:{capsule:1,confetti:14,streamer:6,pearl:4}
+};
+const motionEffects = Object.keys(parts);
+const lensEffects = motionEffects.filter(name=>parts[name].capsule);
+const motionCases = motionEffects.map(animation => ({animation}));
+const rotationEffects = [...jellyEffects,...motionEffects];
 const controller = 'NCNotificationShortLookViewController';
 const bridge = {
   respondsToSelector_(sel) { return typeof this[sel.replaceAll(':', '_')] === 'function'; },
@@ -271,6 +278,7 @@ export function phone({width = 402, height = 874, cut = [138,11,126,37],
   }, {timeout:1000});
   return {win, windows, banner, make, tick, hooks, timers, logs, animations, gone, shapeTimes,
     change(fields) { Object.assign(prefs, fields); notify(); },
+    setCut(value) { cut = value; },
     toggle(value) { switched(value); },
     lock(value) {
       locked = value;
@@ -333,22 +341,20 @@ function idle(p) {
   assert.equal(walk(p.win).length, 1);
 }
 
-test('the presentation switch and animation picker default to Dynamic Island and Jelly', () => {
-  const presentation = pkg.prefs.find(p => p.key === 'island');
+test('Dynamic Island is the only presentation and defaults to Jelly', () => {
+  assert.ok(!pkg.prefs.some(p => p.key === 'island'));
+  assert.doesNotMatch(JSON.stringify(pkg.prefs),/Classic Notification|Include in Random|Soft Bounce/i);
   const effect = pkg.prefs.find(p => p.key === 'animation');
-  assert.equal(presentation.kind, 'switch');
-  assert.match(presentation.title, /Classic Notification.*Dynamic Island/);
-  assert.equal(presentation.default, true);
   assert.equal(effect.kind, 'choice');
-  assert.deepEqual(effect.options, [...effects,...newEffects,'Random']);
+  assert.deepEqual(effect.options, [...rotationEffects,'Random']);
   assert.equal(effect.default, 'Jelly');
   const fade = pkg.prefs.find(p => p.key === 'fadeIsland');
   assert.equal(fade.kind,'switch');
   assert.equal(fade.default,true);
 });
 
-test('all four Glass Pill and Jelly combinations forward UIKit callbacks and preserve one copy of native content', () => {
-  for (const settings of combinations) {
+test('Glass Pill and Jelly forward UIKit callbacks and preserve one copy of native content', () => {
+  for (const settings of jellyCases) {
     const p = phone(settings), b = p.banner({lines:1});
     b.show();
     p.tick(1.5);
@@ -476,7 +482,7 @@ test('reentrant layout and repeated appearance keep a single decoration', () => 
 });
 
 test('canceling dismissal preserves the real view and cancels temporary effects', () => {
-  for (const settings of combinations) {
+  for (const settings of jellyCases) {
     const p = phone(settings), b = p.banner();
     b.show();
     p.tick(1);
@@ -511,7 +517,7 @@ test('replacement notifications survive out-of-order cleanup of the previous ban
 });
 
 test('24 finite, animated shards only on Glass Pill dismissal', () => {
-  for (const settings of combinations) {
+  for (const settings of jellyCases) {
     const p = phone(settings), b = p.banner();
     b.show();
     p.tick(1);
@@ -534,23 +540,21 @@ test('24 finite, animated shards only on Glass Pill dismissal', () => {
 });
 
 test('Glass Pill prepares at most four shards per batch outside the lifecycle hooks', () => {
-  for (const settings of glassModes) {
-    const p = phone(settings), b = p.banner();
-    b.show();
-    assert.equal(p.shapeTimes.length, 0);
-    p.tick(1);
-    assert.equal(p.shapeTimes.length, 24);
-    for (const t of new Set(p.shapeTimes)) assert.ok(p.shapeTimes.filter(n => n === t).length <= 4);
-    b.hide();
-    idle(p);
-    assert.equal(p.shapeTimes.length, 24);
-    assert.equal(shards(p).length, 24);
-  }
+  const p = phone({animation:'Glass Pill'}), b = p.banner();
+  b.show();
+  assert.equal(p.shapeTimes.length, 0);
+  p.tick(1);
+  assert.equal(p.shapeTimes.length, 24);
+  for (const t of new Set(p.shapeTimes)) assert.ok(p.shapeTimes.filter(n => n === t).length <= 4);
+  b.hide();
+  idle(p);
+  assert.equal(p.shapeTimes.length, 24);
+  assert.equal(shards(p).length, 24);
 });
 
 test('early dismissal and lock discard incomplete Glass Pill batches', () => {
-  for (const settings of glassModes) for (const lock of [false,true]) {
-    const p = phone(settings), b = p.banner();
+  for (const lock of [false,true]) {
+    const p = phone({animation:'Glass Pill'}), b = p.banner();
     b.show();
     p.tick(0.08);
     const partial = p.shapeTimes.length;
@@ -561,19 +565,19 @@ test('early dismissal and lock discard incomplete Glass Pill batches', () => {
     idle(p);
     assert.equal(p.shapeTimes.length, partial);
     assert.equal(shards(p).length, 0);
-    if (settings.island && !lock) checkBubble(motion(p)[1], [138,11,126,37],true);
+    if (!lock) checkBubble(motion(p)[1], [138,11,126,37],true);
   }
 });
 
 test('preview is touch-through, synthetic, and cycles examples on both switch edges', () => {
   const apps = ['Messages','Mail','YouTube','Podcasts','Snapchat','Instagram'];
-  for (const options of [{island:true},{island:false},{island:true,cut:null}]) {
+  for (const options of [{}, {island:false}]) {
     const p = phone(options);
     for (let i=0; i<apps.length; i++) {
       p.change({test:i%2 === 0});
       const visible = p.windows.filter(w => !w.isHidden()).flatMap(walk);
       const labels = visible.filter(v => v.name === 'UILabel');
-      assert.equal(labels.length, options.island && options.cut!==null ? 3 : 2);
+      assert.equal(labels.length, 3);
       assert.ok(labels.some(l=>l.text()===apps[i]));
       assert.ok(labels.some(l=>/Test notification/i.test(l.text())));
       for (const label of labels) {
@@ -589,7 +593,7 @@ test('preview is touch-through, synthetic, and cycles examples on both switch ed
 });
 
 test('live bursts do not allocate windows or accumulate per-notification cleanup registrations', () => {
-  for (const settings of combinations) {
+  for (const settings of jellyCases) {
     const p = phone(settings);
     for (let i=0; i<80; i++) {
       const b = p.banner();
@@ -724,7 +728,7 @@ function checkBubble(entry, cut, reverse=false) {
   close(widths.at(big),w);
   close(heights.at(big),h);
   if (!reverse) {
-    assert.equal(entry.animation.duration,classicDrops.Jelly[0]);
+    assert.equal(entry.animation.duration,1.18);
     assert.ok(roll);
     close(roll.values[0],0);
     close(roll.values.at(-1),0);
@@ -733,10 +737,6 @@ function checkBubble(entry, cut, reverse=false) {
   }
 }
 
-const classicDrops = {
-  'Glass Pill': [.74, [-72,-69,-49,-10,21,25,9,-6,-7,-1,4,2,-1,0,0]],
-  Jelly: [1.18, [-108,-94,-47,15,33,16,-5,-10,-3,6,8,3,-2,-3,0,2,1,0,-.5,0,0]]
-};
 const tracksOf = entry => entry.animation.tracks.map(t => [t.path,t.values,t.times,t.duration]);
 
 // Sample the linear segments between Core Animation keyframes as well as the knots.
@@ -848,10 +848,9 @@ test('tapping during the Jelly wobble expands immediately and clears transient m
   idle(p);
 });
 
-for (const settings of combinations) {
-  const {island, animation} = settings;
-  const title = (island ? 'Dynamic Island' : 'Classic Notification') + ' with ' + animation;
-  test(title + ' uses matching live and preview motion', () => {
+for (const settings of jellyCases) {
+  const {animation} = settings;
+  test(animation + ' uses matching live and preview motion', () => {
     const cut = [138,11,126,37];
     const live = phone({...settings,cut}), sample = phone({...settings,cut});
     const b = live.banner({lines:1,frame:[12,58,378,74]});
@@ -859,51 +858,37 @@ for (const settings of combinations) {
     sample.change({test:true});
     const glass = animation === 'Glass Pill';
     for (const p of [live,sample]) {
-      const drops = motion(p,'translation.y');
-      assert.equal(motion(p).length, island ? 1 : 0);
-      assert.equal(drops.length, island ? 0 : 1);
-      if (island) {
-        checkBubble(motion(p)[0],cut);
-        assert.equal(motion(p)[0].layer.view.frame()[3],82);
-        assert.deepEqual(track(motion(p,'reveal')[0],'opacity').values.slice(0,2),[0,0]);
-      } else {
-        const [duration,values] = classicDrops[animation];
-        assert.equal(drops[0].animation.duration, duration);
-        assert.deepEqual(drops[0].animation.values, values);
-        assert.equal(motion(p,'scale.x').length,1);
-        assert.equal(motion(p,'rotation.z').length, animation === 'Jelly' ? 1 : 0);
-      }
+      assert.equal(motion(p).length,1);
+      assert.equal(motion(p,'translation.y').length,0);
+      checkBubble(motion(p)[0],cut);
+      assert.equal(motion(p)[0].layer.view.frame()[3],82);
+      assert.deepEqual(track(motion(p,'reveal')[0],'opacity').values.slice(0,2),[0,0]);
       p.tick(1.5);
       assert.equal(shards(p).length, 0);
       if (p === live) b.hide();
       else p.tick(1);
       assert.equal(shards(p).length, glass ? 24 : 0);
-      assert.equal(motion(p).length, !island ? 0 : glass ? 1 : 2);
-      if (island && !glass) checkBubble(motion(p)[1],cut,true);
+      assert.equal(motion(p).length, glass ? 1 : 2);
+      if (!glass) checkBubble(motion(p)[1],cut,true);
       if (glass) {
         const tray = shards(p)[0].layer.parent.view;
         assert.equal(tray.window().isHidden(), false);
         const frame = tray.convertRect_toView_(tray.bounds(),tray.window());
-        if (island) assert.deepEqual(frame,motion(p)[0].layer.view.frame());
-        else assert.equal(frame[3],74);
+        assert.deepEqual(frame,motion(p)[0].layer.view.frame());
       }
       idle(p);
     }
     restored(b);
     assert.deepEqual(motion(live).map(tracksOf),motion(sample).map(tracksOf));
     assert.deepEqual(motion(live,'reveal').map(tracksOf),motion(sample,'reveal').map(tracksOf));
-    for (const name of ['translation.y','scale.x','scale.y','rotation.z']) {
-      const data = p => motion(p,name).map(({animation:a}) => [a.path,a.duration,a.values]);
-      assert.deepEqual(data(live),data(sample));
-    }
   });
 }
 
 test('Island Glass Pill and Jelly have identical entrances and different exits', () => {
   for (const sample of [false,true]) {
     const profiles = {};
-    for (const animation of effects) {
-      const p = phone({island:true,animation});
+    for (const animation of jellyEffects) {
+      const p = phone({animation});
       const b = sample ? null : p.banner({lines:1});
       if (sample) p.change({test:true});
       else b.show();
@@ -989,34 +974,24 @@ test('a lone didAppear cannot replay the banner after iOS has shown it', () => {
   idle(p);
 });
 
-test('a notch, missing measurement, landscape or side cutout preserves native motion', () => {
+test('a notch, missing measurement, landscape or side cutout leaves native banners and taps alone', () => {
   const layouts = [{cut:[120,0,162,35]}, {cut:null}, {width:874,height:402}, {cut:[13,11,126,37]}];
-  for (const options of layouts) for (const animation of effects) {
-    const p=phone({...options,island:true,animation}), b=p.banner();
+  for (const options of layouts) for (const animation of [...rotationEffects,'Random']) {
+    const p=phone({...options,animation,island:false}), b=p.banner();
     b.show();
-    assert.equal(b.root.layer().animations.size,0);
-    assert.equal(b.look.layer().animations.size,0);
+    restored(b);
+    b.fire('_handleTapOnView:',b.look);
+    assert.equal(taps(b).length,1);
     p.tick(1);
     b.hide();
-    idle(p);
-    assert.equal(motion(p).length,0);
-    assert.equal(shards(p).length,animation === 'Glass Pill' ? 24 : 0);
     restored(b);
-  }
-});
-
-test('without a cutout, an Island preview fades in and only Glass Pill shatters', () => {
-  for (const animation of effects) {
-    const p=phone({island:true,animation,cut:null});
     p.change({test:true});
-    assert.deepEqual(track(motion(p,'arrive')[0],'opacity').values,[0,1]);
-    assert.equal(motion(p,'translation.y').length,0);
+    assert.equal(p.windows.filter(w=>!w.isHidden()).length,1);
     idle(p);
-    assert.equal(motion(p).length,0);
-    assert.equal(shards(p).length,animation === 'Glass Pill' ? 24 : 0);
+    assert.equal(p.animations.length,0);
+    assert.equal(p.shapeTimes.length,0);
   }
 });
-
 test('rotation restores the native banner even while the bubble is expanding', () => {
   const p=phone(), b=p.banner();
   b.show();
@@ -1027,6 +1002,21 @@ test('rotation restores the native banner even while the bubble is expanding', (
   assert.equal(p.win.children.length,1);
   b.hide();
   idle(p);
+});
+
+test('a moved or missing sensor suppresses stale live and preview dismissals',()=>{
+  for(const animation of rotationEffects) for(const preview of [true,false]){
+    for(const cut of [null,[138,17,126,37]]){
+      const p=phone({animation}), b=preview?null:p.banner({lines:1});
+      if (b) b.show(); else p.change({test:true});
+      p.tick(1.45);
+      const count=p.animations.length;
+      p.setCut(cut);
+      if (b) {b.hide();restored(b);}
+      idle(p);
+      assert.equal(p.animations.length,count,animation);
+    }
+  }
 });
 
 test('interruption before content reveal cannot flash notification text', () => {
@@ -1047,7 +1037,7 @@ test('interruption before content reveal cannot flash notification text', () => 
   idle(p);
 });
 
-test('changing presentation, animation or height on an existing notification never replays the entrance', () => {
+test('changing an obsolete preference, animation or height on an existing notification never replays the entrance', () => {
   const p=phone(), b=p.banner({basic:true});
   b.show();
   p.tick(motion(p)[0].animation.duration+.05);
@@ -1057,9 +1047,9 @@ test('changing presentation, animation or height on an existing notification nev
   p.change({animation:'Taffy'});
   assert.equal(p.win.children.length,2);
   p.change({island:false});
-  assert.equal(p.win.children.length,1);
+  assert.equal(p.win.children.length,2);
   p.change({animation:'Glass Pill'});
-  assert.equal(p.win.children.length,1);
+  assert.equal(p.win.children.length,2);
   p.change({island:true});
   assert.equal(p.win.children.length,2);
   assert.equal(motion(p,'translation.y').length,0);
@@ -1070,11 +1060,19 @@ test('changing presentation, animation or height on an existing notification nev
   idle(p);
 });
 
-test('the feed ships the editable alpha unchanged', () => {
-  assert.equal(pkg.script,readFileSync(new URL('../tools/bannerflux/BannerFlux.js',import.meta.url),'utf8'));
+test('the Animations release includes the editable script and a square PNG package icon', () => {
+  assert.ok(pkg.script===readFileSync(new URL('../tools/bannerflux/BannerFlux.js',import.meta.url),'utf8'),
+    'Rebuild the package after changing the script');
   assert.ok(pkg.script.startsWith('// Banner Flux '+pkg.version+' '));
-  assert.match(pkg.section,/Work in Progress/);
-  assert.match(pkg.name,/\(Alpha\)/);
+  assert.equal(pkg.section,'Animations');
+  assert.equal(pkg.name,'Banner Flux');
+  assert.doesNotMatch(pkg.description,/alpha|work in progress|classic/i);
+  const icon = Buffer.from(pkg.iconData,'base64');
+  assert.ok(icon.equals(readFileSync(new URL('../tools/bannerflux/icon.png',import.meta.url))),
+    'Rebuild the package after changing the icon');
+  assert.equal(icon.subarray(0,8).toString('hex'),'89504e470d0a1a0a');
+  assert.equal(icon.readUInt32BE(16),icon.readUInt32BE(20));
+  assert.ok(icon.readUInt32BE(16)>=100);
 });
 
 test('a swipe during the pop retracts from the displayed size and shade', () => {
@@ -1092,7 +1090,7 @@ test('a swipe during the pop retracts from the displayed size and shade', () => 
 });
 
 test('switching off a preview, live entrance or exit clears all decorations immediately', () => {
-  for (const settings of combinations) {
+  for (const settings of jellyCases) {
     for (const phase of ['preview','enter','leave']) {
       const p=phone(settings);
       let b;
@@ -1114,25 +1112,23 @@ test('switching off a preview, live entrance or exit clears all decorations imme
 });
 
 test('the preview displays exactly 24 shards for Glass Pill and never captures pixels', () => {
-  for (const settings of glassModes) {
-    const p=phone(settings);
-    p.change({test:true});
-    p.tick(2.4);
-    assert.equal(shards(p).length,24);
-    idle(p);
-  }
+  const p=phone({animation:'Glass Pill'});
+  p.change({test:true});
+  p.tick(2.4);
+  assert.equal(shards(p).length,24);
+  idle(p);
   assert.doesNotMatch(pkg.script,/snapshotView|drawViewHierarchy|renderInContext|resizableSnapshot/);
 });
 
 test('live and preview glass share a clipped, rounded silhouette without edge strips', () => {
-  for (const settings of combinations) for (const missing of [[],['UICornerConfiguration'],['setCornerConfiguration:']]) {
+  for (const settings of jellyCases) for (const missing of [[],['UICornerConfiguration'],['setCornerConfiguration:']]) {
     const p=phone({...settings,missing}), b=p.banner();
     b.show();
     for (const host of [p.win, null]) {
       if (!host) p.change({test:true});
       const surfaces=walk(host || p.windows.at(-1)).filter(v=>v.name==='UIVisualEffectView');
       assert.equal(surfaces.length,1);
-      const base=surfaces[0], shell=base.parent, radius=settings.island?Math.min(44,shell.frame()[3]/2):28;
+      const base=surfaces[0], shell=base.parent, radius=Math.min(44,shell.frame()[3]/2);
       for (const v of [base,shell]) {
         assert.equal(v.layer().cornerRadius(),radius);
         assert.equal(v.clipsToBounds(),true);
@@ -1150,43 +1146,34 @@ test('live and preview glass share a clipped, rounded silhouette without edge st
 });
 
 test('only native container edges are suppressed and existing values are restored on cleanup', () => {
-  for(const island of [true,false]){
-    const p=phone({island}), b=p.banner();
-    const layers=[b.root,b.look,b.platter].map(v=>v.layer());
-    for(const layer of layers){
-      layer.setBorderWidth_(.5);
-      layer.setShadowOpacity_(.15);
-    }
-    b.body.layer().setBorderWidth_(1);
-    b.show();
-    for(const layer of layers){
-      assert.equal(layer.borderWidth(),0);
-      assert.equal(layer.shadowOpacity(),0);
-    }
-    assert.equal(b.body.layer().borderWidth(),1);
-    b.root.layer().setBorderWidth_(2); // UIKit changed it while on screen.
-    p.toggle(false);
-    assert.deepEqual(layers.map(l=>l.borderWidth()),[2,.5,.5]);
-    assert.deepEqual(layers.map(l=>l.shadowOpacity()),[.15,.15,.15]);
-    b.hide();
-    idle(p);
+  const p=phone(), b=p.banner();
+  const layers=[b.root,b.look,b.platter].map(v=>v.layer());
+  for(const layer of layers){
+    layer.setBorderWidth_(.5);
+    layer.setShadowOpacity_(.15);
   }
+  b.body.layer().setBorderWidth_(1);
+  b.show();
+  for(const layer of layers){
+    assert.equal(layer.borderWidth(),0);
+    assert.equal(layer.shadowOpacity(),0);
+  }
+  assert.equal(b.body.layer().borderWidth(),1);
+  b.root.layer().setBorderWidth_(2); // UIKit changed it while on screen.
+  p.toggle(false);
+  assert.deepEqual(layers.map(l=>l.borderWidth()),[2,.5,.5]);
+  assert.deepEqual(layers.map(l=>l.shadowOpacity()),[.15,.15,.15]);
+  b.hide();
+  idle(p);
 });
 
-test('saved Soft Bounce, unknown and absent selections fall back to Jelly in both presentations',()=>{
+test('saved Soft Bounce, unknown and absent selections fall back to Island Jelly even with legacy settings',()=>{
   assert.ok(!pkg.prefs.some(p=>p.key==='style'));
   for (const animation of ['Soft Bounce','Unknown',undefined]) for (const island of [0,undefined]) {
     const p=phone({style:'Dynamic Island',island,animation}), b=p.banner();
     b.show();
-    if (island===0) {
-      assert.equal(motion(p).length,0);
-      const [drop]=motion(p,'translation.y');
-      assert.equal(drop.animation.duration,classicDrops.Jelly[0]);
-      assert.deepEqual(drop.animation.values,classicDrops.Jelly[1]);
-      assert.equal(motion(p,'rotation.z').length,1);
-    } else {
-      checkBubble(motion(p)[0],[138,11,126,37]);
-    }
+    checkBubble(motion(p)[0],[138,11,126,37]);
+    assert.equal(motion(p,'translation.y').length,0);
     p.tick(1.4);
     b.hide();restored(b);idle(p);
     p.change({test:true});
@@ -1196,13 +1183,13 @@ test('saved Soft Bounce, unknown and absent selections fall back to Jelly in bot
   }
 });
 
-test('changing either control during a preview cancels its old exit and shard preparation',()=>{
+test('a stale Island switch leaves previews running while an animation change cancels them',()=>{
   const p=phone({animation:'Glass Pill'});
   p.change({test:true});
   p.tick(.06);
   p.change({island:false});
-  assert.equal(p.windows.at(-1).isHidden(),true);
-  p.change({test:false});
+  assert.equal(p.windows.at(-1).isHidden(),false);
+  assert.equal(motion(p).length,1);
   p.tick(.09);
   p.change({animation:'Jelly'});
   assert.equal(p.windows.at(-1).isHidden(),true);
@@ -1272,7 +1259,7 @@ test('compact titles and messages share a leading edge beside the icon in both d
     });
     check();
     assert.equal(motion(p).length,1);
-    p.change({island:false});
+    p.toggle(false);
     for (const v of [b.title,b.body,b.icon,b.date]) assert.deepEqual(v.frame(),b.original.get(v).frame);
     b.hide();restored(b);idle(p);
   }
@@ -1364,7 +1351,7 @@ test('the fade blends smoothly to fully transparent edges on both sides and belo
 
 test('Fade Dynamic Island can change in place on all live and test bubbles without replay', () => {
   assert.equal(pkg.prefs.find(p=>p.key==='fadeIsland').title,'Fade Dynamic Island');
-  for (const animation of effects) for (const preview of [false,true]) {
+  for (const animation of rotationEffects) for (const preview of [false,true]) {
     const cut=[140,11,126,37], p=phone({animation,cut,fadeIsland:undefined});
     const b=preview?null:p.banner({lines:1});
     if (b) b.show(); else p.change({test:true});
@@ -1389,8 +1376,8 @@ test('Fade Dynamic Island can change in place on all live and test bubbles witho
   }
 });
 
-test('fade stays absent on Classic, unsupported displays, opt-out or missing image support', () => {
-  for (const options of [{island:false},{cut:null},{fadeIsland:false},{missing:['NSData']}]) {
+test('fade stays absent on opt-out or missing image support', () => {
+  for (const options of [{fadeIsland:false},{missing:['NSData']}]) {
     const p=phone(options), b=p.banner({lines:1});
     b.show();assert.equal(fades(p).length,0);
     b.hide();restored(b);idle(p);
@@ -1433,8 +1420,7 @@ test('a collapsed icon or late attachment releases compact layout before the nex
   }
 });
 
-// The eight additional effects animate a shell and its text separately.
-const openingKey = island => island ? 'island' : 'classic';
+// Motion effects animate a shell and its text separately.
 function singleGroup(p,key,duration) {
   const entries=motion(p,key);
   assert.equal(entries.length,1,key);
@@ -1454,49 +1440,42 @@ function singleGroup(p,key,duration) {
   }
   return entry;
 }
-function checkArrival(p,{island,animation}) {
-  const entry=singleGroup(p,openingKey(island),1.24);
+function checkArrival(p,{animation}) {
+  const entry=singleGroup(p,'island',1.24);
   const reveal=singleGroup(p,'reveal',1.24);
   assert.equal(entry.at,reveal.at);
-  assert.equal(motion(p,openingKey(!island)).length,0);
+  assert.equal(motion(p,'classic').length,0);
   const fade=track(reveal,'opacity');
   close(fade.values[0],0);
   close(fade.values.at(-1),1);
   const sx=track(entry,'transform.scale.x'), sy=track(entry,'transform.scale.y');
   close(sx.values.at(-1),1);
   close(sy.values.at(-1),1);
-  if (island) {
-    const [x,y,w,h]=entry.layer.view.frame();
-    const px=track(entry,'position.x'), py=track(entry,'position.y');
-    const roll=track(entry,'transform.rotation.z');
-    assert.deepEqual([x,y,w,h],[12,11,378,82]);
-    close(px.values[0],201);
-    close(py.values[0],29.5);
-    close(sx.values[0]*w,126);
-    close(sy.values[0]*h,37);
-    close(px.values.at(-1),x+w/2);
-    close(py.values.at(-1),y+h/2);
-    close(roll.values.at(-1),0);
-    close(track(entry,'cornerRadius').values.at(-1),entry.layer.cornerRadius());
-    close(track(entry,'opacity').values.at(-1),1);
-    if (animation!=='Ricochet') {
-      for (let i=0;i<py.values.length;i++) {
-        const top=py.values[i]-Math.cos(roll.values[i])*sy.values[i]*h/2;
-        assert.ok(Math.abs(top-y)<.5,animation+' anchor at frame '+i);
-      }
+  const [x,y,w,h]=entry.layer.view.frame();
+  const px=track(entry,'position.x'), py=track(entry,'position.y');
+  const roll=track(entry,'transform.rotation.z');
+  assert.deepEqual([x,y,w,h],[12,11,378,82]);
+  close(px.values[0],201);
+  close(py.values[0],29.5);
+  close(sx.values[0]*w,126);
+  close(sy.values[0]*h,37);
+  close(px.values.at(-1),x+w/2);
+  close(py.values.at(-1),y+h/2);
+  close(roll.values.at(-1),0);
+  close(track(entry,'cornerRadius').values.at(-1),entry.layer.cornerRadius());
+  close(track(entry,'opacity').values.at(-1),1);
+  if (!['Ricochet','Slingshot','Confetti'].includes(animation)) {
+    for (let i=0;i<py.values.length;i++) {
+      const top=py.values[i]-Math.cos(roll.values[i])*sy.values[i]*h/2;
+      assert.ok(Math.abs(top-y)<.5,animation+' anchor at frame '+i);
     }
-  } else {
-    const dy=track(entry,'transform.translation.y');
-    assert.ok(dy.values[0]<0);
-    close(dy.values.at(-1),0);
-    close(track(entry,'transform.translation.x').values.at(-1),0);
   }
-  assert.equal(fades(p).length,Number(island));
+  assert.equal(fades(p).length,1);
 }
 
-for (const settings of newCombinations) {
-  const {island,animation}=settings, key=openingKey(island);
-  test(animation+' in '+(island?'Dynamic Island':'Classic')+' matches live and preview from arrival to dismissal',()=>{
+for (const settings of motionCases) {
+  const {animation}=settings;
+  test(animation+' matches live and preview from arrival to dismissal',()=>{
     const live=phone(settings), preview=phone(settings);
     const b=live.banner({frame:[12,62,378,74],lines:1});
     b.show();
@@ -1508,7 +1487,7 @@ for (const settings of newCombinations) {
       assert.equal(shards(p).length,0);
     }
     oneBanner(live,b);
-    assert.equal(b.body.textAlignment(),island ? 0 : b.original.get(b.body).textAlignment);
+    assert.equal(b.body.textAlignment(),0);
     assert.equal(walk(live.win).filter(v=>v.name.endsWith('Label')).length,3);
     const labels=walk(preview.windows[1]).filter(v=>v.name==='UILabel');
     assert.ok(labels.some(l=>l.text().includes(animation)));
@@ -1526,45 +1505,39 @@ for (const settings of newCombinations) {
       close(departure.at,2.35);
       assert.ok(departure.layer.view.window());
       close(track(departure,'opacity').values.at(-1),0);
-      if (island) {
-        close(track(departure,'position.x').values.at(-1),201);
-        close(track(departure,'position.y').values.at(-1),29.5);
-        close(track(departure,'transform.scale.x').values.at(-1)*378,126);
-        close(track(departure,'transform.scale.y').values.at(-1)*82,37);
-      } else {
-        assert.ok(track(departure,'position.y').values.at(-1)<0);
-      }
+      close(track(departure,'position.x').values.at(-1),201);
+      close(track(departure,'position.y').values.at(-1),29.5);
+      close(track(departure,'transform.scale.x').values.at(-1)*378,126);
+      close(track(departure,'transform.scale.y').values.at(-1)*82,37);
       p.tick(.82);
       assert.equal(walk(p.win).length,1);
       assert.equal(fades(p).length,0);
       assert.equal(p.windows.filter(w=>!w.isHidden()).length,1);
       idle(p);
     }
-    for (const name of [key,'reveal','depart'])
+    for (const name of ['island','reveal','depart'])
       assert.deepEqual(motion(live,name).map(tracksOf),motion(preview,name).map(tracksOf),name);
   });
 }
 
-test('the eight effects have distinct entrance and exit keyframes in each presentation',()=>{
-  for (const island of [false,true]) {
-    const arrivals=new Set(), exits=new Set();
-    for (const animation of newEffects) {
-      const p=phone({island,animation}), b=p.banner({lines:1});
-      b.show();p.tick(1.4);b.hide();
-      arrivals.add(JSON.stringify(tracksOf(motion(p,openingKey(island))[0])));
-      exits.add(JSON.stringify(tracksOf(motion(p,'depart')[0])));
-      idle(p);
-    }
-    assert.equal(arrivals.size,newEffects.length);
-    assert.equal(exits.size,newEffects.length);
+test('each additional effect has distinct entrance and exit keyframes',()=>{
+  const arrivals=new Set(), exits=new Set();
+  for (const animation of motionEffects) {
+    const p=phone({animation}), b=p.banner({lines:1});
+    b.show();p.tick(1.4);b.hide();
+    arrivals.add(JSON.stringify(tracksOf(motion(p)[0])));
+    exits.add(JSON.stringify(tracksOf(motion(p,'depart')[0])));
+    idle(p);
   }
+  assert.equal(arrivals.size,motionEffects.length);
+  assert.equal(exits.size,motionEffects.length);
 });
 
 test('swiping before and during the reveal continues from the current pose and text opacity',()=>{
-  for (const settings of newCombinations) for (const time of [.18,.62]) {
+  for (const settings of motionCases) for (const time of [.18,.62]) {
     const p=phone(settings), b=p.banner({frame:[12,62,378,74],lines:1});
     b.show();p.tick(time);
-    const [arrival]=motion(p,openingKey(settings.island));
+    const [arrival]=motion(p);
     const at=path=>sampleTrack(track(arrival,path),time);
     const visible=sampleTrack(track(motion(p,'reveal')[0],'opacity'),time);
     b.hide();
@@ -1572,39 +1545,24 @@ test('swiping before and during the reveal continues from the current pose and t
     const first=path=>track(departure,path).values[0];
     for (const path of ['transform.scale.x','transform.scale.y','transform.rotation.z','opacity'])
       close(first(path),at(path));
-    // Classic starts with local translations and exits in window coordinates.
-    close(first('position.x'),settings.island ? at('position.x') : 201+at('transform.translation.x'));
-    close(first('position.y'),settings.island ? at('position.y') : 99+at('transform.translation.y'));
+    for (const path of ['position.x','position.y']) close(first(path),at(path));
     close(track(motion(p,'leave')[0],'opacity').values[0],visible);
     restored(b);
     idle(p);
   }
 });
 
-test('new Island effects without a cutout leave native motion alone',()=>{
-  for (const animation of newEffects) {
-    const p=phone({animation,island:true,cut:null}), b=p.banner();
-    b.show();p.tick(1.4);b.hide();
-    restored(b);
-    idle(p);
-    p.change({test:true});
-    assert.equal(p.windows[1].isHidden(),false);
-    idle(p);
-    for (const name of ['classic','island','reveal','depart','leave']) assert.equal(motion(p,name).length,0);
-  }
-});
-
-test('new effects wait for a measured layout and never replay a completed arrival',()=>{
-  for (const settings of newCombinations) {
-    const p=phone(settings), b=p.banner(), key=openingKey(settings.island);
+test('motion effects wait for a measured layout and never replay a completed arrival',()=>{
+  for (const settings of motionCases) {
+    const p=phone(settings), b=p.banner();
     b.platter.setFrame_([0,0,0,0]);
     b.fire('viewWillAppear:',true);
     b.fire('viewIsAppearing:',true);
-    assert.equal(motion(p,key).length,0);
+    assert.equal(motion(p).length,0);
     p.tick(.06);
     b.platter.setFrame_(b.look.bounds());
     b.fire('viewDidLayoutSubviews');
-    assert.equal(motion(p,key).length,1);
+    assert.equal(motion(p).length,1);
     b.fire('viewDidAppear:',true);
     b.fire('viewDidLayoutSubviews');
     p.tick(1.4);
@@ -1614,30 +1572,30 @@ test('new effects wait for a measured layout and never replay a completed arriva
     const late=p.banner();
     late.fire('viewDidAppear:',true);
     late.fire('viewDidLayoutSubviews');
-    assert.equal(motion(p,key).length,1);
+    assert.equal(motion(p).length,1);
     late.hide();restored(late);idle(p);
   }
 });
 
-test('all new effects retain tap-to-expand and open the original notification on the next tap',()=>{
-  for (const settings of newCombinations) {
+test('all motion effects retain tap-to-expand and open the original notification on the next tap',()=>{
+  for (const settings of motionCases) {
     const p=phone(settings), b=p.banner({reentrant:true});
     b.show();p.tick(.65);
     b.fire('_handleTapOnView:',b.look);
     assert.equal(taps(b).length,0);
     assert.ok(b.look.maximumNumberOfSecondaryTextLines()>=6);
-    if (settings.island) assert.equal(motion(p)[0].layer.view.frame()[3],170);
+    assert.equal(motion(p)[0].layer.view.frame()[3],170);
     b.fire('_handleTapOnView:',b.look);
     assert.equal(taps(b).length,1);
     assert.ok(taps(b)[0].args[0]===b.look);
     p.tick(.8);
-    assert.equal(motion(p,openingKey(settings.island)).length,1);
+    assert.equal(motion(p).length,1);
     b.hide();restored(b);idle(p);
   }
 });
 
-test('lock clears each new effect during a live entry, exit or preview',()=>{
-  for (const settings of newCombinations) for (const phase of ['entry','exit','preview']) {
+test('lock clears each motion effect during a live entry, exit or preview',()=>{
+  for (const settings of motionCases) for (const phase of ['entry','exit','preview']) {
     const p=phone(settings), b=phase==='preview'?null:p.banner();
     if (b) b.show();
     else p.change({test:true});
@@ -1655,7 +1613,7 @@ test('lock clears each new effect during a live entry, exit or preview',()=>{
 });
 
 test('switching effects and replacing an interrupted preview invalidate its old timers',()=>{
-  for (const settings of newCombinations) {
+  for (const settings of motionCases) {
     const p=phone(settings);
     p.change({test:true});p.tick(.14);
     p.change({animation:'Jelly'});
@@ -1668,8 +1626,9 @@ test('switching effects and replacing an interrupted preview invalidate its old 
     p.tick(3.5);
     assert.equal(motion(p,'depart').length,0);
     oneBanner(p,b);
-    p.change({island:!settings.island});
-    assert.equal(motion(p,openingKey(!settings.island)).length,0);
+    p.change({island:false});
+    assert.equal(motion(p,'classic').length,0);
+    oneBanner(p,b);
     p.toggle(false);
     restored(b);
     b.hide();idle(p);
@@ -1677,7 +1636,7 @@ test('switching effects and replacing an interrupted preview invalidate its old 
 });
 
 test('repeated test switches replace the current preview even during its departure',()=>{
-  for (const settings of newCombinations) {
+  for (const settings of motionCases) {
     const p=phone(settings);
     p.change({test:true});p.tick(.75);
     p.change({test:false});p.tick(1.61);
@@ -1688,7 +1647,7 @@ test('repeated test switches replace the current preview even during its departu
     p.change({test:true});p.tick(.9);
     assert.equal(p.windows.length,2);
     assert.equal(p.windows[1].isHidden(),false);
-    assert.equal(motion(p,openingKey(settings.island)).length,3);
+    assert.equal(motion(p).length,3);
     idle(p);
     assert.equal(motion(p,'depart').length,2);
     assert.equal(p.windows[1].root.children.length,0);
@@ -1696,7 +1655,7 @@ test('repeated test switches replace the current preview even during its departu
 });
 
 test('interrupted swipes, cancellation and successive banners leave no temporary views',()=>{
-  for (const settings of newCombinations) {
+  for (const settings of motionCases) {
     const p=phone(settings);
     const b=p.banner();
     b.show();p.tick(.42);
@@ -1705,7 +1664,7 @@ test('interrupted swipes, cancellation and successive banners leave no temporary
     b.fire('viewDidAppear:',true);
     p.tick(1.35);
     oneBanner(p,b);
-    assert.equal(motion(p,openingKey(settings.island)).length,1);
+    assert.equal(motion(p).length,1);
     b.hide();
     restored(b);
     for (let i=0;i<12;i++) {
@@ -1722,25 +1681,19 @@ test('interrupted swipes, cancellation and successive banners leave no temporary
     idle(p);
     assert.equal(p.windows.length,1);
     assert.ok(p.gone.length<=2);
-    assert.equal(motion(p,openingKey(settings.island)).length,25);
+    assert.equal(motion(p).length,25);
   }
 });
 
 test('extra pieces are synchronized, have bounds, and disappear between the two phases',()=>{
-  const parts={
-    Taffy:{taffy:2}, 'Water Balloon':{drop:[8,10]}, Magnets:{magnet:2,spark:6},
-    Slinky:{spring:5}, Ricochet:{trail:3}, 'Bubble Bath':{bubble:10},
-    Shockwave:{ring:3}, Whiplash:{wave:10}
-  };
-  for (const settings of newCombinations) for(const preview of [false,true]) {
+  for (const settings of motionCases) for(const preview of [false,true]) {
     const p=phone(settings), b=preview?null:p.banner({frame:[12,62,378,74],lines:1});
     if(b)b.show();else p.change({test:true});
     for(const out of [false,true]){
       const duration=out?.78:1.24;
-      const main=motion(p,out?'depart':openingKey(settings.island))[0];
+      const main=motion(p,out?'depart':'island')[0];
       const pieces=[];
-      const expected={...parts[settings.animation]};
-      if(settings.animation==='Ricochet' && settings.island)expected.tether=1;
+      const expected=parts[settings.animation];
       for(const [name,count] of Object.entries(expected)){
         const groups=motion(p,name).filter(n=>n.at===main.at);
         assert.equal(groups.length,Array.isArray(count)?count[Number(out)]:count,name);
@@ -1764,7 +1717,7 @@ test('extra pieces are synchronized, have bounds, and disappear between the two 
           }
         }
       }
-      assert.ok(pieces.length<=10);
+      assert.ok(pieces.length<=25);
       p.tick(duration+.03);
       assert.ok(pieces.every(v=>!v.window()));
       if(!out){p.tick(1.08);if(b)b.hide();}
@@ -1773,37 +1726,265 @@ test('extra pieces are synchronized, have bounds, and disappear between the two 
   }
 });
 
-test('the new Island shells stay on screen at 120 Hz for compact and taller notifications',()=>{
-  for(const width of [375,393,402,430]) for (const animation of newEffects) for (const lines of [1,2]) {
+test('color and reflection masks have translucent detail and are reused across the entrance and exit',()=>{
+  for (const {animation} of motionCases) {
+    if (animation==='Shockwave') continue; // Outlines have no filled material.
+    const p=phone({animation}), b=p.banner({lines:1});
+    b.show();p.tick(1.5);b.hide();
+    const images=new Set();
+    for(const name of Object.keys(parts[animation])) for (const e of motion(p,name)){
+      const view=e.layer.view;
+      const skins=view.children.filter(v=>v.image()?.template);
+      assert.equal(skins.length,2,name);
+      assert.deepEqual(skins[1].tintColor().components,[1,1,1,1]);
+      for (const skin of skins) {
+        assert.equal(skin.userInteractionEnabled(),false);
+        assert.deepEqual(skin.frame(),view.bounds());
+        const image=skin.image();
+        if (images.has(image))continue;
+        assert.equal(e.at,0,'dismissal decoded duplicate textures');
+        images.add(image);
+        // gel.mjs emits one grayscale+alpha IDAT with unfiltered rows.
+        const png=image.bytes,w=png.readUInt32BE(16),h=png.readUInt32BE(20);
+        assert.equal(png[25],4);
+        const raw=inflateSync(png.subarray(41,41+png.readUInt32BE(33)));
+        const levels=new Set();
+        for (let y=0;y<h;y++){
+          const row=y*(2*w+1);
+          assert.equal(raw[row],0);
+          for (let x=0;x<w;x++) levels.add(raw[row+2*x+2]);
+        }
+        assert.ok(levels.size>12,name+' transparency');
+        if (skin!==skins[0])continue;
+        const alpha=(x,y)=>raw[Math.floor(y*h)*(2*w+1)+Math.floor(x*w)*2+2];
+        if(name==='hook'){
+          // An open cuff wraps around the capsule, leaving an empty interior.
+          assert.ok(alpha(.25,.5)>50 && alpha(.75,.5)===0);
+          assert.ok(alpha(.75,.15)>50 && alpha(.75,.85)>50);
+        }
+        if(name==='band'){
+          const thickness=x=>Array.from({length:h},(_,i)=>alpha(x,(i+.5)/h)).filter(v=>v>50).length;
+          assert.ok(thickness(.5)<Math.min(thickness(.1),thickness(.9)));
+        }
+      }
+    }
+    assert.ok(images.size>=2,animation);
+    restored(b);idle(p);
+  }
+});
+
+test('missing optical masks retain translucent, rounded moving pieces',()=>{
+  for (const animation of ['Slingshot','Domino','Confetti']) {
+    const p=phone({animation,missing:['NSData']}), b=p.banner({lines:1});
+    b.show();p.tick(1.5);b.hide();
+    for(const name of Object.keys(parts[animation])){
+      const entries=motion(p,name);
+      assert.ok(entries.length>=2,name);
+      for(const {layer} of entries){
+        const opacity=layer.view.backgroundColor().components[3];
+        assert.ok(opacity>0 && opacity<1,name);
+        assert.ok(layer.cornerRadius()>0,name);
+      }
+    }
+    restored(b);idle(p);
+  }
+});
+
+test('a missing image view keeps the shell visible during a failed handoff and an early swipe',()=>{
+  for(const animation of ['Slingshot','Domino','Confetti']){
+    const p=phone({animation,missing:['UIImageView']}), b=p.banner({lines:1});
+    b.show();p.tick(.18);
+    readable(b);
+    const entry=track(motion(p)[0],'opacity');
+    assert.ok(entry.values.every(v=>v===1));
+    b.hide();
+    const exit=track(motion(p,'depart')[0],'opacity');
+    close(exit.values[0],sampleTrack(entry,.18));
+    close(exit.values.at(-1),0);
+    restored(b);idle(p);
+  }
+});
+
+test('the moving lens stays aligned with the Island shell and crossfades without a gap',()=>{
+  for (const animation of lensEffects) for (const lines of [1,2]) {
+    const p=phone({animation}), b=p.banner({lines});
+    b.show();p.tick(1.5);b.hide();
+    for (const shell of [motion(p)[0],motion(p,'depart')[0]]) {
+      const lens=motion(p,'capsule').find(e=>e.at===shell.at);
+      assert.ok(lens);
+      const entry=shell.key==='bannerflux.island';
+      for(let i=0;i/120<shell.animation.duration;i++){
+        const at=(e,path)=>sampleTrack(track(e,path),i/120);
+        if(entry)assert.ok(at(lens,'opacity')+at(shell,'opacity')>.88,'visible glass during handoff');
+        if (at(lens,'opacity')<.02)continue;
+        for (const key of ['position.x','position.y','transform.rotation.z'])close(at(lens,key),at(shell,key));
+        for(const [k,axis] of ['x','y'].entries()){
+          const size=e=>at(e,'transform.scale.'+axis)*e.layer.view.bounds()[k+2];
+          close(size(lens),size(shell));
+        }
+      }
+    }
+    restored(b);idle(p);
+  }
+});
+
+test('an early swipe retracts the visible lens from its current position and opacity',()=>{
+  for (const animation of lensEffects) {
+    const p=phone({animation}), b=p.banner({lines:1});
+    b.show();
+    const elapsed=.18, [entry]=motion(p), [lens]=motion(p,'capsule');
+    p.tick(elapsed);b.hide();
+    const [shell]=motion(p,'depart'), [returning]=motion(p,'lensReturn');
+    assert.ok(returning,animation);
+    const before=(e,key)=>sampleTrack(track(e,key),elapsed);
+    const initial=(e,key)=>track(e,key).values[0];
+    const level=initial(returning,'opacity');
+    assert.ok(level>.1,animation);
+    close(level,before(lens,'opacity'));
+    close(initial(shell,'opacity'),before(entry,'opacity'));
+    close(level+initial(shell,'opacity'),1);
+    close(track(returning,'opacity').values.at(-1),0);
+    for (const key of ['position.x','position.y','transform.rotation.z']){
+      close(initial(returning,key),before(lens,key));
+      close(initial(returning,key),initial(shell,key));
+    }
+    for(const [k,axis] of ['x','y'].entries()){
+      const size=(e,at)=>at(e,'transform.scale.'+axis)*e.layer.view.bounds()[k+2];
+      close(size(returning,initial),size(lens,before));
+      close(size(returning,initial),size(shell,initial));
+    }
+    // Retraction must not start the full departure or its burst of particles.
+    for(const name of Object.keys(parts[animation]))
+      assert.ok(motion(p,name).every(e=>e.at===entry.at));
+    restored(b);idle(p);
+    assert.equal(returning.layer.view.window(),null);
+  }
+});
+
+// Compare in window coordinates, including the interpolated frames between
+// authored poses. A gap at either end would make the elastic look detached.
+test('Slingshot bands stay joined to the sockets and hooks throughout stretch and recoil',()=>{
+  for (const [width,cut] of [[375,[124.5,11,126,37]],[402,[138,11,126,37]],[430,[145,12,140,37]]]) {
+    const p=phone({animation:'Slingshot',width,cut}), b=p.banner({lines:1});
+    b.show();p.tick(1.5);b.hide();
+    for (const shell of [motion(p)[0], motion(p,'depart')[0]]) {
+      const atStart=name=>motion(p,name).filter(e=>e.at===shell.at);
+      const sockets=atStart('socket'), hooks=atStart('hook'), bands=atStart('band');
+      assert.equal(bands.length,2);
+      for (const [side,band] of bands.entries()) {
+        const stretches=[];
+        for (let frame=0;frame/120<shell.animation.duration;frame++) {
+          const at=(e,key)=>sampleTrack(track(e,key),frame/120);
+          if (at(band,'opacity')<.35) continue;
+          const length=band.layer.view.bounds()[2]*at(band,'transform.scale.x');
+          const angle=at(band,'transform.rotation.z');
+          const dx=.5*length*Math.cos(angle),dy=.5*length*Math.sin(angle);
+          const gap=(v,sign)=>Math.hypot(
+            at(band,'position.x')+sign*dx-at(v,'position.x'),
+            at(band,'position.y')+sign*dy-at(v,'position.y'));
+          const error=sign=>Math.max(gap(sockets[side],sign),gap(hooks[side],-sign));
+          const distance=Math.min(error(1),error(-1));
+          assert.ok(distance<2, [width,shell.key,side,frame,distance].join(' '));
+          // The cuff stays on the tilted shoulder, even as width and roll
+          // reverse. A thin band connected to a detached hook is still wrong.
+          const x=at(hooks[side],'position.x')-at(shell,'position.x');
+          const y=at(hooks[side],'position.y')-at(shell,'position.y');
+          const a=at(shell,'transform.rotation.z');
+          const w=at(shell,'transform.scale.x')*shell.layer.view.bounds()[2];
+          const h=at(shell,'transform.scale.y')*shell.layer.view.bounds()[3];
+          const edge=(side?1:-1)*(x*Math.cos(a)+y*Math.sin(a))/w;
+          assert.ok(edge>.4 && edge<.51);
+          assert.ok(Math.abs(y*Math.cos(a)-x*Math.sin(a))<h*.2);
+          stretches.push([length,at(band,'transform.scale.y')]);
+        }
+        stretches.sort((a,b)=>a[0]-b[0]);
+        assert.ok(stretches.length>10 && stretches.at(-1)[0]>50, 'visible stretch');
+        assert.ok(stretches.at(-1)[1]<stretches[0][1], 'elastic thins under tension');
+      }
+    }
+    restored(b);idle(p);
+  }
+});
+
+test('Domino tiles turn in sequence and Confetti spins through a wide shower in both phases',()=>{
+  for(const animation of ['Domino','Confetti']){
+    const p=phone({animation}), b=p.banner({lines:1});
+    b.show();p.tick(1.5);b.hide();
+    for (const shell of [motion(p)[0],motion(p,'depart')[0]]) {
+      const group=motion(p,animation.toLowerCase()).filter(e=>e.at===shell.at);
+      const range=values=>Math.max(...values)-Math.min(...values);
+      assert.ok(group.every(e=>range(track(e,'transform.rotation.z').values)>.1));
+      const x=group.flatMap(e=>track(e,'position.x').values);
+      assert.ok(range(x)>200);
+      if (animation==='Domino') {
+        const turns=group.map(e=>{
+          const t=track(e,'transform.rotation.z');
+          return t.times[t.values.findIndex(v=>Math.abs(v-t.values[0])>.3)];
+        });
+        assert.ok(turns.every((t,i)=>Number.isFinite(t) && (!i || turns[i-1]<t)), 'staggered cascade');
+      } else {
+        const arcs=group.filter(e=>{
+          const y=track(e,'position.y').values;
+          return Math.min(...y)<Math.min(y[0],y.at(-1));
+        });
+        assert.ok(arcs.length>=4,'rise and fall');
+      }
+    }
+    restored(b);idle(p);
+  }
+});
+
+function onScreen(entry,width,animation){
+  const [,,w,h]=entry.layer.view.frame();
+  for(let i=0;i/120<entry.animation.duration;i++){
+    const value=key=>sampleTrack(track(entry,key),i/120);
+    const x=value('position.x'),y=value('position.y');
+    const angle=value('transform.rotation.z'),sx=value('transform.scale.x'),sy=value('transform.scale.y');
+    // The tiles rotate past 90 degrees, so both projected lengths are unsigned.
+    const c=Math.abs(Math.cos(angle)),s=Math.abs(Math.sin(angle));
+    const dx=(c*w*sx+s*h*sy)/2;
+    const dy=(c*h*sy+s*w*sx)/2;
+    assert.ok(x>=dx && x+dx<=width && y>=dy, [animation,width,entry.key,i,x-dx,width-x-dx,y-dy].join(' '));
+  }
+}
+test('Island shells stay on screen at 120 Hz for compact and taller notifications',()=>{
+  for(const width of [375,393,402,430]) for (const animation of motionEffects) for (const lines of [1,2]) {
     const cut=[(width-126)/2,11,126,37];
     const p=phone({animation,width,cut}), b=p.banner({lines});
     b.show();p.tick(1.5);b.hide();
-    for(const entry of [motion(p)[0],motion(p,'depart')[0]]){
-      const [,,w,h]=entry.layer.view.frame();
-      for(let i=0;i/120<entry.animation.duration;i++){
-        const value=key=>sampleTrack(track(entry,key),i/120);
-        const x=value('position.x'),y=value('position.y');
-        const a=Math.abs(value('transform.rotation.z')),sx=value('transform.scale.x'),sy=value('transform.scale.y');
-        const dx=(Math.cos(a)*w*sx+Math.sin(a)*h*sy)/2;
-        const dy=(Math.cos(a)*h*sy+Math.sin(a)*w*sx)/2;
-        assert.ok(x>=dx && x+dx<=width && y>=dy, [animation,width,entry.key,i,x-dx,width-x-dx,y-dy].join(' '));
-      }
-    }
+    for(const entry of [motion(p)[0],motion(p,'depart')[0]])onScreen(entry,width,animation);
     idle(p);
   }
 });
 
-const rotationEffects=[...effects,...newEffects];
+test('every Domino tile clears the screen edges while rolling on compact and tall banners',()=>{
+  for(const width of [375,393,402,430,440]) for(const lines of [1,2,3]){
+    const cut=[(width-126)/2,11,126,37];
+    const p=phone({animation:'Domino',width,cut});
+    const b=p.banner({lines,basic:lines===3,frame:[12,62,width-24,lines===3?180:80]});
+    b.show();p.tick(1.5);b.hide();
+    const tiles=motion(p,'domino');
+    assert.equal(tiles.length,24);
+    for(const [i,tile] of tiles.entries()){
+      onScreen(tile,width,'Domino, '+lines+' lines, tile '+i);
+      // The whole row takes over the silhouette together. Only the individual
+      // turns are staggered, so there are no transparent gaps at the far end.
+      const opacity=track(tile,'opacity');
+      assert.ok(sampleTrack(opacity,opacity.duration*(i<12?.54:.16))>.95);
+    }
+    restored(b);idle(p);
+  }
+});
+
 // JinSB may still return values saved by 0.1.13 even after a row is removed.
-const oldSwitches=value=>Object.fromEntries(rotationEffects.map((name,i)=>[
+const oldSwitches=value=>Object.fromEntries(rotationEffects.slice(0,10).map((name,i)=>[
   'random'+name.replaceAll(' ',''),value(i)
 ]));
 
 // Identify the chosen effect by what was presented, without exposing internal state.
 function presentedEffect(animations){
   const keys=animations.map(a=>a.key);
-  const signatures=['taffy','drop','magnet','spring','trail','bubble','ring','wave'];
-  const matches=signatures.flatMap((key,i)=>keys.includes('bannerflux.'+key)?[newEffects[i]]:[]);
+  const matches=motionEffects.filter(name=>Object.keys(parts[name]).every(key=>keys.includes('bannerflux.'+key)));
   if(matches.length){
     assert.equal(matches.length,1);
     assert.ok(keys.includes('bannerflux.depart'));
@@ -1843,61 +2024,68 @@ function checkRounds(sequence){
     if(i)assert.notDeepEqual(round,sequence.slice(i-count,i));
   }
 }
-test('only five settings remain, with Random in the animation picker',()=>{
+test('only four settings remain, with Random in the animation picker',()=>{
   assert.deepEqual(pkg.prefs.filter(p=>p.kind!=='note').map(p=>p.key),
-    ['island','fadeIsland','animation','expand','test']);
-  assert.deepEqual(pkg.prefs.find(p=>p.key==='animation').options,[...rotationEffects,'Random']);
-  assert.doesNotMatch(JSON.stringify(pkg.prefs),/included animation|pick two or more|all switches off/i);
-  assert.ok(!JSON.stringify(pkg.prefs).includes('Soft Bounce'));
+    ['fadeIsland','animation','expand','test']);
 });
-test('Random visits all ten effects once per shuffle without repeats at round boundaries',()=>{
-  for(const island of [true,false]) for(const preview of [true,false]){
-    const p=phone({animation:'Random',island});
-    const sequence=Array.from({length:30},(_,i)=>preview?nextPreview(p,i%2===0):nextLive(p));
+test('Random visits all thirteen effects once per shuffle without repeats at round boundaries',()=>{
+  for(const preview of [true,false]){
+    const p=phone({animation:'Random'});
+    const sequence=Array.from({length:3*rotationEffects.length},(_,i)=>preview?nextPreview(p,i%2===0):nextLive(p));
     checkRounds(sequence);
   }
 });
-test('old Random switches cannot exclude effects or restart a shuffle, even when all were off',()=>{
-  for(const island of [true,false]){
-    const p=phone({island,animation:'Random',...oldSwitches(()=>false)});
-    const live=[],previews=[];
-    for(let i=0;i<20;i++){
-      if(i===5)p.change(oldSwitches(index=>index%2));
-      live.push(nextLive(p));
-      previews.push(nextPreview(p,i%2===0));
-    }
-    checkRounds(live);
-    checkRounds(previews);
+test('missing Island measurements consume neither preview nor live shuffle turns',()=>{
+  // Identically seeded phones should keep presenting the same sequence, even
+  // if one of them also receives notifications in an unsupported orientation.
+  const p=phone({animation:'Random'}), control=phone({animation:'Random'});
+  for (let i=0;i<rotationEffects.length;i++){
+    const cursor=p.animations.length;
+    p.setCut(null);
+    const b=p.banner();b.show();b.hide();restored(b);
+    p.change({test:i%2===0});p.change({test:i%2!==0});
+    idle(p);
+    assert.equal(p.animations.length,cursor);
+    p.setCut([138,11,126,37]);
+    assert.equal(nextLive(p),nextLive(control));
+    assert.equal(nextPreview(p,i%2===0),nextPreview(control,i%2===0));
   }
+});
+test('old Random switches cannot exclude effects or restart a shuffle, even when all were off',()=>{
+  const p=phone({island:false,animation:'Random',...oldSwitches(()=>false)});
+  const live=[],previews=[];
+  for(let i=0;i<2*rotationEffects.length;i++){
+    if(i===5)p.change(oldSwitches(index=>index%2));
+    live.push(nextLive(p));
+    previews.push(nextPreview(p,i%2===0));
+  }
+  checkRounds(live);
+  checkRounds(previews);
 });
 test('each accepted banner uses one turn despite delayed layout, repeated callbacks and a cancelled swipe',()=>{
-  for(const island of [true,false]){
-    const p=phone({island,animation:'Random'}),live=[],previews=[];
-    for(let i=0;i<10;i++){
-      if(i%2===0){
-        previews.push(nextPreview(p,true),nextPreview(p,false));
-        p.lock(true);
-        const blocked=p.banner();blocked.show();blocked.hide();
-        p.lock(false);
-      }
-      const b=p.banner({lines:1}),cursor=p.animations.length;
-      b.platter.setFrame_([0,0,0,0]);b.fire('viewWillAppear:',true);b.fire('viewIsAppearing:',true);
-      b.platter.setFrame_(b.look.bounds());b.fire('viewDidLayoutSubviews');b.fire('viewDidAppear:',true);
-      b.fire('viewDidLayoutSubviews');b.fire('viewDidAppear:',true);
-      p.tick(.02);
-      p.change({fadeIsland:false});p.change({fadeIsland:true});
-      b.fire('viewWillDisappear:',true);p.tick(.04);b.fire('viewDidAppear:',true);
-      p.change({island:!island});p.change({island});
-      p.tick(1.4);b.hide();restored(b);idle(p);
-      live.push(presentedEffect(p.animations.slice(cursor)));
-    }
-    checkRounds(live);
-    checkRounds(previews);
+  const p=phone({animation:'Random'}),live=[],previews=[];
+  for(let i=0;i<rotationEffects.length;i++){
+    previews.push(nextPreview(p,i%2===0));
+    p.lock(true);
+    const blocked=p.banner();blocked.show();blocked.hide();
+    p.lock(false);
+    const b=p.banner({lines:1}),cursor=p.animations.length;
+    b.platter.setFrame_([0,0,0,0]);b.fire('viewWillAppear:',true);b.fire('viewIsAppearing:',true);
+    b.platter.setFrame_(b.look.bounds());b.fire('viewDidLayoutSubviews');b.fire('viewDidAppear:',true);
+    b.fire('viewDidLayoutSubviews');b.fire('viewDidAppear:',true);
+    p.tick(.02);
+    p.change({fadeIsland:false});p.change({fadeIsland:true});
+    b.fire('viewWillDisappear:',true);p.tick(.04);b.fire('viewDidAppear:',true);
+    p.change({island:false});p.change({island:true});
+    p.tick(1.4);b.hide();restored(b);idle(p);
+    live.push(presentedEffect(p.animations.slice(cursor)));
   }
+  checkRounds(live);
+  checkRounds(previews);
 });
 test('switching from fixed to Random starts a fresh shuffle without repeating the last fixed effect',()=>{
-  for(const island of [true,false]) for(const preview of [true,false]){
-    const p=phone({island,animation:'Random'});
+  for(const preview of [true,false]){
+    const p=phone({animation:'Random'});
     let value=false;
     const next=()=>preview?nextPreview(p,value=!value):nextLive(p);
     next();next();
@@ -1905,24 +2093,22 @@ test('switching from fixed to Random starts a fresh shuffle without repeating th
     assert.equal(next(),'Taffy');
     assert.equal(next(),'Taffy');
     p.change({animation:'Random'});
-    const sequence=Array.from({length:10},next);
+    const sequence=Array.from({length:rotationEffects.length},next);
     assert.notEqual(sequence[0],'Taffy');
     checkRounds(sequence);
   }
 });
 test('stale switch changes during a banner cannot replace its Glass Pill exit',()=>{
-  for(const island of [true,false]){
-    const p=phone({island,animation:'Random'}),live=[];
-    for(let i=0;i<10;i++){
-      const cursor=p.animations.length,b=p.banner({lines:1});
-      b.show();p.tick(.3);
-      p.change(oldSwitches(index=>index===i));
-      p.tick(1.2);b.hide();restored(b);idle(p);
-      live.push(presentedEffect(p.animations.slice(cursor)));
-    }
-    checkRounds(live);
-    assert.equal(shards(p).length,24);
+  const p=phone({animation:'Random'}),live=[];
+  for(let i=0;i<rotationEffects.length;i++){
+    const cursor=p.animations.length,b=p.banner({lines:1});
+    b.show();p.tick(.3);
+    p.change(oldSwitches(index=>index===i));
+    p.tick(1.2);b.hide();restored(b);idle(p);
+    live.push(presentedEffect(p.animations.slice(cursor)));
   }
+  checkRounds(live);
+  assert.equal(shards(p).length,24);
 });
 
 const tints=p=>p.windows.flatMap(walk).filter(v=>v.name==='UIImageView' && v.image()?.template);
@@ -1961,14 +2147,13 @@ test('Island tint is strongest at the top and clears completely over the glass',
   assert.deepEqual(tints(p)[0].tintColor().components,[.1,.86,.29,.86]);
   idle(p);
 });
-test('Island keeps its gradient on blur fallback, Classic keeps its original material',()=>{
-  for(const opts of [{island:false},{cut:null},{missing:['UIGlassEffect']},{missing:['NSData']}]){
-    const p=phone(opts),b=p.banner({lines:1});
+test('Island keeps its gradient on blur fallback and stays readable if the image is unavailable',()=>{
+  for(const missing of [['UIGlassEffect'],['NSData']]){
+    const p=phone({missing}),b=p.banner({lines:1});
     b.show();
     const base=walk(p.win).find(v=>v.name==='UIVisualEffectView');
-    assert.equal(tints(p).length,Number(opts.missing?.includes('UIGlassEffect')||false));
-    if(opts.island===false || opts.cut===null)assert.equal(base.effect.style,0);
-    if(opts.missing?.includes('UIGlassEffect'))assert.equal(base.effect.kind,'blur');
+    assert.equal(tints(p).length,Number(missing.includes('UIGlassEffect')));
+    if(missing.includes('UIGlassEffect'))assert.equal(base.effect.kind,'blur');
     readable(b);b.hide();restored(b);idle(p);
   }
 });
