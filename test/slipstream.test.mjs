@@ -1383,3 +1383,176 @@ test('a hidden or detached switcher never keeps custom playback alive on an exit
     assert.equal(p.haptics,count);
   }
 });
+
+// The switcher sometimes starts a transition without actually leaving the
+// screen. Exercise its own controller here, distinct from the sibling above.
+function visibleSwitcher(animation,speed='Normal',missing=[]){
+  const p=phone({resident:true,missing,prefs:{animation,speed,haptics:true,diagnostics:true}});
+  const host=p.make('SwitcherHost',p.win.bounds(),p.win);
+  p.controller.viewIfLoaded=()=>host;
+  const event=(name,vc=p.controller)=>p.invoke(vc.name,name+':',vc,true);
+  return {p,host,event};
+}
+
+test('a tentative exit leaves all five custom timelines and their last taps intact',()=>{
+  for(const animation of scenes)for(const speed of ['Fast','Normal','Slow']){
+    function run(interrupt){
+      const {p,event}=visibleSwitcher(animation,speed);
+      const b=p.card({committed:true});
+      release(b);b.kill();b.fire('prepareForReuse');
+      const lip=groups(p,'island')[0], duration=lip.animation.duration;
+      const count=p.animations.length;
+      const at=speed==='Fast'?.51:.78;
+      p.tick(at);
+      if(interrupt)event('viewWillDisappear');
+      p.tick(.02);
+      if(interrupt==='return')event('viewDidAppear');
+      p.tick(duration-at-.03);
+      assert.ok(lip.layer.view.window()===p.win,animation+' at '+speed);
+      assert.ok(lip.layer.animationForKey_(lip.key));
+      assert.equal(p.animations.length,count,'no replay');
+      const taps=p.pulses.slice();
+      clean(p);
+      assert.match(p.logs.at(-1),/ended \(complete,/);
+      return taps;
+    }
+    const baseline=run(null);
+    assert.equal(baseline.length,animation==='Air Mail'?6:7);
+    assert.deepEqual(run('return'),baseline);
+    assert.deepEqual(run('pending'),baseline);
+  }
+});
+
+test('confirmed disappearance cancels the pending custom effects and their taps',()=>{
+  for(const animation of scenes){
+    const {p,event}=visibleSwitcher(animation);
+    p.card().kill();
+    p.tick(.53);
+    p.change({animation:'Chomp'});p.card().kill();
+    const first=groups(p,'island')[0];
+    event('viewWillDisappear');
+    event('viewDidDisappear',p.make(p.controller.name));
+    assert.ok(first.layer.view.window()===p.win);
+    p.tick(.04);
+    const taps=p.haptics;
+    event('viewDidDisappear');
+    assert.equal(first.layer.view.window(),null);
+    clean(p);
+    assert.equal(p.haptics,taps);
+    assert.equal(groups(p,'island').length,1);
+  }
+});
+
+test('custom exit protection yields to real dismissal, power, disable and unsupported hosts',()=>{
+  for(const reason of ['dismiss','remove','hidden','detach','unsupported','lock','dark','off']){
+    const {p,host,event}=visibleSwitcher('Chomp','Normal',reason==='unsupported'?['viewDidDisappear:']:[]);
+    p.card().kill();p.tick(.78);
+    const lip=groups(p,'island')[0], count=p.haptics;
+    if(reason==='dismiss')p.controller.isBeingDismissed=()=>true;
+    if(reason==='remove')p.controller.isMovingFromParentViewController=()=>true;
+    if(reason==='hidden')host.setHidden_(true);
+    if(reason==='detach')host.removeFromSuperview();
+    event('viewWillDisappear');
+    if(reason==='lock')p.lock(true);
+    if(reason==='dark')p.screenOn(false);
+    if(reason==='off')p.toggle(false);
+    assert.equal(lip.layer.view.window(),null,reason);
+    clean(p);
+    assert.equal(p.haptics,count);
+  }
+});
+
+test('an abandoned transition cannot cancel a later or newly selected effect',()=>{
+  const {p,event}=visibleSwitcher('Chomp');
+  p.card().kill();p.tick(.78);
+  event('viewWillDisappear');
+  event('viewDidAppear');
+  event('viewDidDisappear');
+  p.tick(.21);
+  assert.equal(p.haptics,7);
+  clean(p);
+  p.change({animation:'Glitch'});
+  p.card().kill();p.tick(.12);
+  event('viewDidDisappear');
+  assert.ok(groups(p,'Glitch')[0].layer.view.window()===p.win);
+  clean(p);
+  assert.equal(p.haptics,12);
+});
+
+test('all eleven original effects still stop immediately on the same will-disappear event',()=>{
+  for(const animation of names.filter(name=>!scenes.includes(name))){
+    const {p,event}=visibleSwitcher(animation);
+    p.card().kill();p.tick(.18);
+    const hits=p.haptics;
+    event('viewWillDisappear');
+    assert.equal(groups(p,'island')[0].layer.view.window(),null);
+    clean(p);
+    assert.equal(p.haptics,hits);
+    assert.match(p.logs.at(-1),/ended \(switcher exit,/);
+  }
+});
+
+test('a release still in its switcher gets the full timeline even before the close callback',()=>{
+  for(const animation of scenes)for(const catchCard of [false,true]){
+    const {p,event,host}=visibleSwitcher(animation);
+    const b=p.card({committed:true});
+    host.addSubview_(b.container);
+    release(b);
+    const lip=groups(p,'island')[0];
+    p.tick(.41);
+    event('viewWillDisappear');
+    assert.ok(lip.layer.view.window()===p.win);
+    const count=p.haptics;
+    if(catchCard)b.fire('scrollViewWillBeginDragging:',b.scroll);
+    else b.kill();
+    event('viewDidAppear');
+    clean(p);
+    assert.equal(p.haptics,catchCard?count:animation==='Air Mail'?6:7);
+    if(!catchCard&&animation==='Chomp')assert.match(p.logs.at(-1),/exit canceled, last tap 953ms/);
+  }
+});
+
+test('a deferred custom exit cannot stop a new original effect in the same window',()=>{
+  const {p,event}=visibleSwitcher('Unzip');
+  p.card().kill();p.tick(.78);
+  event('viewWillDisappear');
+  p.change({animation:'Glitch'});
+  p.card().kill();
+  const lip=groups(p,'island').at(-1);
+  const count=p.haptics;
+  event('viewDidDisappear');
+  assert.ok(lip.layer.view.window()===p.win);
+  assert.equal(groups(p,'Unzip')[0].layer.view.window(),null);
+  clean(p);
+  assert.equal(p.haptics,count+5);
+});
+
+test('normal-only sessions install no extra exit callbacks',()=>{
+  for(const animation of names.filter(name=>!scenes.includes(name))){
+    const {p}=visibleSwitcher(animation);
+    p.card().kill();
+    for(const selector of ['viewDidDisappear:','viewDidAppear:']){
+      assert.equal(p.hooks.has(p.controller.name+'.'+selector),false);
+    }
+    clean(p);
+  }
+});
+
+test('mixed batches preserve only the custom scene during a tentative exit',()=>{
+  for(const [first,second] of [['Chomp','Genie'],['Genie','Air Mail']]){
+    const {p,event}=visibleSwitcher(first);
+    p.card().kill();p.tick(.11);
+    p.change({animation:second});
+    const b=p.card();b.kill();p.tick(.11);
+    event('viewWillDisappear');
+    event('viewDidAppear');
+    const scene=groups(p,first==='Chomp'?first:second)[0];
+    assert.ok(scene.layer.view.window()===p.win);
+    if(first==='Genie')assert.equal(groups(p,'Genie')[0].layer.view.window(),null);
+    else assert.equal(b.container.layer().animationForKey_(cover),null);
+    assert.ok(p.logs.some(line=>/Genie ended \(switcher exit,/.test(line)));
+    clean(p);
+    assert.match(p.logs.at(-1),/ended \(complete,.*exit canceled/);
+    if(first==='Chomp')assert.equal(p.haptics,7);
+  }
+});

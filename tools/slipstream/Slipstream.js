@@ -1,4 +1,4 @@
-// Slipstream 1.0.3 • Strezzy / JinSB
+// Slipstream 1.0.4 • Strezzy / JinSB
 // SPDX-License-Identifier: GPL-3.0-only
 // Inspired by Swallow by Billie (https://github.com/Billie0x/Swallow).
 // Original JinSB implementation. SpringBoard always owns the drag and dismissal.
@@ -1243,8 +1243,13 @@ function dispose(item,reason){
   if(feedback && feedback.id===item.id)feedback=null;
   if(item.diagnostics)attempt(()=>{
     const elapsed=item.started===null?'waiting':(Date.now()-item.started)+'/'+item.ms+'ms';
+    const last=item.score?.last;
+    const detail=effects[item.mode].scene?
+      ', exit '+(reason==='switcher disappeared'?'confirmed':
+        item.pendingExit?'pending':item.pendingExit===null?'canceled':'none')+
+      ', last tap '+(Number.isFinite(last)?(last-item.started)+'ms':'none'):'';
     trace('#'+item.id+' '+item.mode+' ended ('+reason+', '+elapsed+
-      ', mounted '+!!read(item.stage,'window')+')');
+      ', mounted '+!!read(item.stage,'window')+detail+')');
   });
   uncover(item);
   detach(item.stage);
@@ -1312,6 +1317,7 @@ function mount(item){
   }
   feedback=null;
   if(item.haptics)attempt(()=>play(id,beats,duration));
+  if(item.diagnostics&&effects[item.mode].scene&&feedback?.id===id)item.score=feedback;
 }
 function advance(){
   // Only one full mouth or saucer can occupy the Island. Keep other motion
@@ -1572,7 +1578,10 @@ function start(card,via,controller=null){
   const item={id:++ticket,card,win,bounds,stage,duration,mode,lip,tracks,beats,haptics,
     ms:Math.round(duration*1000),started:null,retries:0,exclusive,
     diagnostics:clock!==null,committed:via==='close'};
-  if(controller&&effects[mode].scene)item.owner=controller;
+  if(effects[mode].scene){
+    if(controller)item.owner=controller;
+    watchSceneExits();
+  }
   if(!present(item))return;
   lastMode=mode;
   if(clock!==null)trace(mode+' via '+via+', capture '+captured+' ms, total setup '+(Date.now()-clock)+' ms, #'+item.id+
@@ -1603,6 +1612,50 @@ function released(card){
   // an aborted swipe is springing back. Never infer intent from velocity.
   if(read(card,'isDeceleratingTowardsKillZone'))start(card,'release');
   else trace('release without a confirmed close');
+}
+
+// A visible switcher can begin disappearing, then return without leaving.
+// Only the five custom scenes need the extra callbacks. A pending exit
+// belongs to the existing snapshots, never to the next swipe or the picker.
+let sceneExitReady=null;
+function watchSceneExits(){
+  if(sceneExitReady!==null)return;
+  sceneExitReady=watch(Switcher,'viewDidAppear:',vc=>{
+    for(const item of live)if(item.pendingExit&&same(item.pendingExit,vc))item.pendingExit=null;
+  })&&watch(Switcher,'viewDidDisappear:',vc=>{
+    let removed=false;
+    for(let i=live.length-1;i>=0;i--){
+      if(!live[i].pendingExit||!same(live[i].pendingExit,vc))continue;
+      dispose(live.splice(i,1)[0],'switcher disappeared');
+      removed=true;
+    }
+    if(removed)advance();
+  });
+}
+function deferSceneExit(vc,host,win){
+  if(!sceneExitReady||!win||!live.length)return false;
+  const scenes=live.filter(item=>effects[item.mode].scene);
+  if(!scenes.some(item=>item.started!==null&&same(read(item.stage,'window'),win)))return false;
+  // The release callback can precede killContainer:. In that short gap
+  // only the controller containing the actual card can defer its exit.
+  if(!scenes.every(item=>same(item.win,win)&&
+    (item.owner?same(item.owner,vc):item.card&&attempt(()=>item.card.isDescendantOfView_(host)))))return false;
+  if(read(vc,'isBeingDismissed')||read(vc,'isMovingFromParentViewController')||
+     read(host,'isHidden')||!(read(host,'alpha')>.01)||read(win,'isHidden')||
+     !(read(win,'alpha')>.01)||asleep())return false;
+  removePicker();
+  // Random can mix both families in one batch. Original effects still
+  // receive the same immediate disposal as in reset('switcher exit').
+  for(let i=live.length-1;i>=0;i--){
+    const item=live[i];
+    if(!effects[item.mode].scene){
+      dispose(live.splice(i,1)[0],'switcher exit');
+      continue;
+    }
+    item.pendingExit=vc;
+    if(item.diagnostics)trace('#'+item.id+' '+item.mode+' waiting for switcher exit confirmation');
+  }
+  return true;
 }
 const reuse=watch(Card,'prepareForReuse',card=>{
   for(const item of live)if(same(item.card,card))uncover(item);
@@ -1639,7 +1692,7 @@ if(ready){
       return same(read(view,'window'),item.win)&&!read(view,'isHidden')&&read(view,'alpha')>.01&&
         !read(item.win,'isHidden')&&read(item.win,'alpha')>.01;
     }))return;
-    reset('switcher exit');
+    if(!deferSceneExit(vc,host,win))reset('switcher exit');
   },true);
 }
 let pickerHooks=false;
