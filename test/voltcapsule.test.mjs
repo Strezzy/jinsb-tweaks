@@ -39,6 +39,14 @@ export function mock({model = 'iPhone18,1', prefs = {}} = {}) {
     init() { return this; }
     isHidden() { return this.props.hidden; }
     layer() { return this.backing ??= new Node('CALayer'); }
+    addMotionEffect_(effect) {
+      (this.effects??=new Set()).add(effect);
+      writes.push({view:this,key:'motion+',value:effect});
+    }
+    removeMotionEffect_(effect) {
+      this.effects?.delete(effect);
+      writes.push({view:this,key:'motion-',value:effect});
+    }
     addSublayer_(l) { (this.layers??=[]).push(l); }
     addAnimation_forKey_(animation, key) {
       this.animations.set(key, animation);
@@ -140,6 +148,10 @@ export function mock({model = 'iPhone18,1', prefs = {}} = {}) {
   }
   const labelColor=rgba(1,1,1,1);
   const classes = {
+    UIInterpolatingMotionEffect: {alloc:()=>({...bridge,
+      initWithKeyPath_type_(path,type){this.path=path;this.type=type;return this;},
+      setMinimumRelativeValue_(v){this.min=v;},setMaximumRelativeValue_(v){this.max=v;}
+    })},
     NSData: {alloc:()=>({...bridge, initWithBase64EncodedString_options_(bytes) {
       this.bytes=bytes;
       return this;
@@ -345,8 +357,8 @@ test('battery, power and signal changes update existing elements',()=>{
 const choices=k=>json.prefs.find(p=>p.key===k).options;
 const hex=rgba=>rgba.slice(0,3).map(n=>Math.round(n*255).toString(16).padStart(2,'0')).join('').toUpperCase();
 const meterColor=root=>{
-  if(root.clipsToBounds() && root.children[1]?.image()?.mode===2)
-    return hex(root.children[1].tintColor().values);
+  if(root.clipsToBounds() && root.children[0]?.children[1]?.image()?.mode===2)
+    return hex(root.children[0].children[1].tintColor().values);
   const dial=root.children.find(v=>v.backing?.layers)?.backing.layers[1];
   const clip=root.children.flatMap(v=>v.children).find(v=>v.clipsToBounds());
   return hex(dial?.strokeColor() ?? clip?.children[0].tintColor().values ??
@@ -1901,16 +1913,20 @@ test('Aquarium keeps a single 62×22 readout across all eight colors with and wi
       image.imageWithData_=data=>{decoded++;return read(data);};
     });
     const first=decoded;
-    assert.ok(first>0 && first<=8);
+    assert.equal(first,tank==='Abyss'?13:14);
     for(const color of choices('color')) for(const percent of [false,true]) {
       m.setPrefs({color,percent});
-      const root=panel(m), [rear,sea,,actor,,glass]=root.children;
+      const root=panel(m),[pool,shade,glass]=root.children;
+      const [rear,sea,,actor]=pool.children;
       assert.deepEqual(root.frame().slice(2),[62,22]);
       assert.ok(root.clipsToBounds() && root.layer().cornerRadius()===11);
-      assert.equal(actor.children.length,3);
-      assert.equal(sea.image().bytes,rear.image().bytes);
+      assert.equal(actor.children[0].children.length,tank==='Abyss'?3:2);
+      assert.notEqual(sea.image().bytes,rear.image().bytes);
       assert.equal(sea.image().mode,2);
-      assert.ok(sea.tintColor().isEqual_(glass.tintColor()));
+      assert.equal(shade.image().mode,2);
+      assert.equal(glass.image().mode,0);
+      assert.equal(Buffer.from(glass.image().bytes,'base64').readUInt32BE(16),186);
+      assert.equal(Buffer.from(glass.image().bytes,'base64').readUInt32BE(20),66);
       assert.deepEqual(displayed(m),percent?['76']:[]);
       assert.deepEqual(hidden(m),[true,true,true]);
       assert.equal(decoded,first);
@@ -1927,7 +1943,8 @@ test('Aquarium keeps a single 62×22 readout across all eight colors with and wi
 test('Aquarium water follows exact charge, stops hidden waves at zero, and shimmers at full',()=>{
   for(const tank of aquariumCases) {
     const m=boot({design:'Aquarium',tank});
-    const [rear,sea,fizz,actor,,glass,value,bolt]=panel(m).children;
+    const [pool,,,gleam,value,bolt]=panel(m).children;
+    const [rear,sea,fizz,actor]=pool.children;
     for(const [pct,charging] of [[50,0],[20,0],[0,0],[1,0],[0,1],[16,1],[98,1],[100,1],[100,0],[51,0]]) {
       Object.assign(m.state,{charge:pct/100,charging}); event(m); m.tick(300);
       const low=pct<=20 && !charging;
@@ -1937,14 +1954,15 @@ test('Aquarium water follows exact charge, stops hidden waves at zero, and shimm
       assert.equal(!!swimGroup(sea),pct>0&&pct<100);
       assert.equal(!!swimGroup(rear),!low&&pct>0&&pct<100);
       assert.equal(!!swimGroup(fizz),!!charging&&pct<100);
-      assert.equal(!!swimGroup(glass),pct===100);
+      assert.equal(!!swimGroup(gleam),pct===100);
+      assert.equal(!!pool.effects?.size,pct>0&&pct<100);
       assert.equal(fizz.isHidden(),!charging||pct===100);
       assert.equal(!!bolt.isHidden(),!charging);
       assert.equal(actor.alpha(),low ? .8 : 1);
       assert.equal(swimGroup(actor).duration,pct===100?9.6:low?14.4:charging?5.4:7.2);
       const y=sea.frame()[1];
       if(pct===100) assert.ok(y+2<0);
-      else assert.ok(Math.abs(y+1.5-22*(1-pct/100))<1e-5);
+      else assert.ok(Math.abs(y+2.5-22*(1-pct/100))<1e-5);
     }
     m.toggle(false);
   }
@@ -1952,7 +1970,7 @@ test('Aquarium water follows exact charge, stops hidden waves at zero, and shimm
 test('Changing transparency leaves motion intact, speed and resume preserve phase',()=>{
   for(const tank of aquariumCases) {
     const m=boot({design:'Aquarium',tank,color:'Original'});
-    const root=panel(m),[,sea,,actor]=root.children,g=swimGroup(actor);
+    const root=panel(m),[,sea,,actor]=root.children[0].children,g=swimGroup(actor);
     m.tick(750);
     m.setPrefs({clarity:90});
     assert.equal(panel(m),root);
@@ -2020,4 +2038,127 @@ test('Aquarium stops and resumes when a status row fades without being hidden',(
     }
     m.toggle(false);
   }
+});
+
+const waterEffects=(m,root=panel(m))=>m.walk(root).flatMap(v=>[...(v.effects||[])].map(e=>({v,e})));
+test('Tilt drives the water, spray and glass glint independently and never moves the readings',()=>{
+  for(const tank of aquariumCases){
+    const m=boot({design:'Aquarium',tank});
+    const root=panel(m),[pool,,rim,glint,...readings]=root.children;
+    const splash=pool.children.at(-1);
+    const initial=waterEffects(m);
+    assert.deepEqual(initial.map(({e})=>e.path),['layer.transform.rotation.z','center.x','center.x']);
+    for(const {v,e} of initial) {
+      assert.equal(e.type,0);
+      assert.equal(e.min,-e.max);
+      assert.ok(![root,rim,...readings].includes(v));
+    }
+    assert.equal(initial[0].v,pool);
+    assert.equal(initial[1].v,splash);
+    assert.equal(initial[2].v,glint);
+    assert.ok(initial[0].e.max>0 && initial[0].e.max<.21);
+    assert.ok(initial[1].e.max>0 && initial[2].e.max<0);
+    assert.equal(splash.isHidden(),false);
+    m.tick(1000);m.writes.length=0;
+    for(const pct of [.32,.51,.79,.88,.49]){
+      m.state.charge=pct; event(m); layout(m);m.tick(300);
+    }
+    assert.equal(m.writes.filter(w=>w.key==='motion+'||w.key==='motion-').length,0);
+    assert.ok(waterEffects(m).every(({e},i)=>e===initial[i].e));
+    m.setPrefs({tilt:false});
+    assert.equal(waterEffects(m).length,0);
+    assert.equal(splash.isHidden(),true);
+    assert.equal(swimGroup(splash),undefined);
+    assert.ok(swimGroup(pool.children[3]));
+    m.setPrefs({tilt:true});
+    assert.equal(waterEffects(m).length,3);
+    m.setPrefs({design:'Duo'});
+    assert.equal(waterEffects(m,root).length,0);
+    assert.equal(waterEffects(m).length,0);
+    m.toggle(false);
+  }
+});
+test('Tilt detaches at lock, darkness, Low Power Mode, charging-only idle and switch off',()=>{
+  for(const tank of aquariumCases){
+    const {m,p}=powerFixture();
+    m.setPrefs({design:'Aquarium',tank,tilt:true});
+    const root=panel(m),count=()=>waterEffects(m,root).length;
+    const change=state=>{Object.assign(m.state,state);event(m);m.tick(300);};
+    assert.equal(count(),3);
+    p.lock(true);assert.equal(count(),0);
+    p.display(true,true);m.tick(15000);assert.equal(count(),0);
+    p.display(true,false);p.lock(false);assert.equal(count(),3);
+    p.display(false);assert.equal(count(),0);
+    p.display(true);assert.equal(count(),3);
+    change({saver:true,charging:1});assert.equal(count(),0);
+    change({saver:false});assert.equal(count(),3);
+    m.setPrefs({swim:'Charging only'});
+    change({charging:0});assert.equal(count(),0);
+    change({charging:1});assert.equal(count(),3);
+    m.setPrefs({swim:'Off'});assert.equal(count(),0);
+    m.setPrefs({swim:'Always'});assert.equal(count(),3);
+    m.toggle(false);m.tick(2000);
+    assert.equal(count(),0);assert.equal(m.timers.size,0);
+  }
+});
+test('Tilt unavailability or a partial UIKit attachment keeps regular swimming and no orphaned effects',()=>{
+  for(const reason of ['missing','partial']){
+    let attempts=0;
+    const m=boot({design:'Aquarium',tank:'Predator'},undefined,x=>{
+      const K=x.api.cls('UIInterpolatingMotionEffect'),alloc=K.alloc;
+      if(reason==='missing')K.instancesRespondToSelector_=()=>false;
+      else K.alloc=()=>{
+        if(++attempts===2)throw Error('Unavailable motion effects');
+        return alloc();
+      };
+    });
+    for(const charging of [1,0,1]){
+      m.state.charging=charging;event(m);m.tick(300);
+      assert.equal(waterEffects(m).length,0);
+      assert.ok(aquariumTracks(m).length);
+      assert.ok(displayed(m).includes('76'));
+    }
+    assert.equal(attempts,reason==='missing'?0:2);
+    m.toggle(false);
+  }
+});
+test('Aquarium fish travel in both directions with a face-on pose and continuous loops',()=>{
+  for(const tank of ['Koi Garden','Predator'])for(const percent of [true,false]){
+    const m=boot({design:'Aquarium',tank,percent});
+    const [pool]=panel(m).children, actor=pool.children[3], rig=actor.children[0];
+    const [side,face]=rig.children;
+    const values=(v,path)=>swimGroup(v).animations.find(a=>a.path===path).values;
+    const dx=values(actor,'transform.translation.x');
+    const w=values(side,'transform.scale.x'), front=values(face,'opacity');
+    assert.ok(Math.max(...dx)-Math.min(...dx)>=(percent?18:30));
+    assert.ok(w[0]>.95&&w[(w.length-1)/2]<-.95);
+    for(const fraction of [.25,.75]){
+      const ix=(w.length-1)*fraction;
+      assert.ok(Math.abs(w[ix])<.005&&front[ix]>.99);
+    }
+    for(const v of [side,actor,face])for(const ch of swimGroup(v).animations){
+      assert.ok(Math.abs(ch.values[0]-ch.values.at(-1))<.0001);
+    }
+    const before=rig.transform()[0];
+    m.state.charge=.20; event(m);m.tick(300);
+    assert.ok(rig.transform()[0]<before);
+    m.toggle(false);
+  }
+});
+test('Wave edges cover the entire glass aperture through the widest tilt',()=>{
+  const m=boot({design:'Aquarium',tank:'Abyss'});
+  const pool=panel(m).children[0];
+  const limit=waterEffects(m)[0].e.max;
+  for(const layer of pool.children.slice(0,2)){
+    const [x,,width,height]=layer.frame();
+    const tx=swimGroup(layer).animations[0].values;
+    for(const a of [-limit,0,limit]){
+      const radiusX=20*Math.cos(a)+11, radiusY=Math.abs(20*Math.sin(a))+11;
+      for(const offset of tx){
+        assert.ok(x+offset<=31-radiusX && x+offset+width>=31+radiusX);
+        assert.ok(height-3.2>11+radiusY);
+      }
+    }
+  }
+  m.toggle(false);
 });
