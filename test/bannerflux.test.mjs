@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import vm from 'node:vm';
+import { inflateSync } from 'node:zlib';
 
 const feed = JSON.parse(readFileSync(new URL('../repo.json', import.meta.url), 'utf8'));
 const pkg = feed.packages.find(p => p.id === 'io.github.strezzy.bannerflux');
@@ -19,6 +20,7 @@ const bridge = {
 };
 const object = methods => Object.assign(Object.create(bridge), methods);
 const rgba = (...components) => object({components, CGColor: () => components});
+const font = size => object({pointSize: () => size, lineHeight: () => size+2});
 const animation = path => object({
   path,
   setValues_(v) { this.values = Array.from(v); },
@@ -61,17 +63,21 @@ export function phone({width = 402, height = 874, cut = [138,11,126,37],
     constructor(name, frame = [0,0,0,0]) {
       this.name = name;
       this.props = {frame, hidden:false, alpha:1, opacity:1, userInteractionEnabled:true,
+                    clipsToBounds:false, transform:[1,0,0,1,0,0], effectiveUserInterfaceLayoutDirection:0,
                     cornerRadius:0, shadowOpacity:0, backgroundHidden:false};
       this.children = [];
       this.animations = new Map();
     }
     class() { return this.name; }
-    isKindOfClass_(k) { return this.name === k.name || k.name === 'UIView'; }
+    isKindOfClass_(k) {
+      return this.name === k.name || k.name === 'UIView' ||
+        (k.name === 'UILabel' && this.name.endsWith('Label'));
+    }
     isHidden() { return this.hidden(); }
     isBackgroundHidden() { return this.backgroundHidden(); }
     initWithWindowScene_() { windows.push(this); this.setHidden_(true); return this; }
     initWithEffect_(effect) { this.effect=effect; return this; }
-    initWithImage_() { return this; }
+    initWithImage_(image) { this.props.image=image; return this; }
     setRootViewController_(vc) {
       this.root?.removeFromSuperview();
       this.root = vc?.view();
@@ -95,11 +101,20 @@ export function phone({width = 402, height = 874, cut = [138,11,126,37],
     insertSubview_belowSubview_(v, ref) { this.insertSubview_atIndex_(v, this.children.indexOf(ref)); }
     addSubview_(v) { this.insertSubview_atIndex_(v, this.children.length); }
     bounds() { return [0,0,...this.frame().slice(2)]; }
+    center() {
+      const [x,y,w,h]=this.frame();
+      return [x+w/2,y+h/2];
+    }
+    setCenter_([x,y]) {
+      const [,,w,h]=this.frame();
+      this.setFrame_([x-w/2,y-h/2,w,h]);
+    }
     convertRect_toView_([x,y,w,h], to) {
       for (let v=this; v; v=v.parent) { x+=v.frame()[0]; y+=v.frame()[1]; }
       for (let v=to; v; v=v.parent) { x-=v.frame()[0]; y-=v.frame()[1]; }
       return [x,y,w,h];
     }
+    convertRect_fromView_(rect,from) { return (from || this.window()).convertRect_toView_(rect,this); }
     setNeedsLayout() {}
     traitCollection() { return object({userInterfaceStyle: () => 2}); }
     layer() { return this.backing ??= Object.assign(new View('CALayer'), {view:this}); }
@@ -114,7 +129,8 @@ export function phone({width = 402, height = 874, cut = [138,11,126,37],
   }
   Object.assign(View.prototype, bridge);
   for (const key of ('frame hidden alpha opacity opaque shadowOpacity borderWidth cornerRadius cornerConfiguration backgroundColor backgroundHidden ' +
-    'clipsToBounds userInteractionEnabled autoresizingMask overrideUserInterfaceStyle text textColor font ' +
+    'clipsToBounds transform userInteractionEnabled autoresizingMask overrideUserInterfaceStyle text textColor textAlignment font image ' +
+    'adjustsFontSizeToFitWidth minimumScaleFactor effectiveUserInterfaceLayoutDirection ' +
     'windowLevel fillColor strokeColor path lineWidth numberOfLines maximumNumberOfSecondaryTextLines').split(' ')) {
     View.prototype[key] = function() { return this.props[key]; };
     View.prototype['set' + key[0].toUpperCase() + key.slice(1) + '_'] = function(v) {
@@ -124,6 +140,14 @@ export function phone({width = 402, height = 874, cut = [138,11,126,37],
   function make(name, frame, parent) {
     if (name === 'CAShapeLayer') shapeTimes.push(now);
     const v = new View(name, frame);
+    if (name.endsWith('Label')) {
+      v.setTextAlignment_(4); // NSTextAlignmentNatural
+      v.setFont_(font(name==='NCDateLabel'?14:16));
+      v.setAdjustsFontSizeToFitWidth_(false);
+      v.setMinimumScaleFactor_(0);
+      v.setNumberOfLines_(1);
+      v.sizeThatFits_ = ([w,h]) => [Math.min(w,(v.text()?.length || 0)*8),Math.min(h,v.font().lineHeight())];
+    }
     parent?.addSubview_(v);
     return v;
   }
@@ -141,8 +165,12 @@ export function phone({width = 402, height = 874, cut = [138,11,126,37],
     }},
     UIColor: {colorWithRed_green_blue_alpha_: rgba, clearColor: () => rgba(0,0,0,0),
               whiteColor: () => rgba(1,1,1,1), blackColor: () => rgba(0,0,0,1)},
-    UIImage: {_applicationIconImageForBundleIdentifier_format_scale_: () => object({})},
-    UIFont: {boldSystemFontOfSize_: n => n, systemFontOfSize_: n => n},
+    NSData: {alloc: () => object({
+      initWithBase64EncodedString_options_: base64 => object({base64,bytes:Buffer.from(base64,'base64')})
+    })},
+    UIImage: {_applicationIconImageForBundleIdentifier_format_scale_: () => object({}),
+              imageWithData_: data => object({data,bytes:data.bytes})},
+    UIFont: {boldSystemFontOfSize_: font, systemFontOfSize_: font},
     UICornerConfiguration: {capsuleConfigurationWithMaximumRadius_: radius => object({radius})},
     UIGlassEffect: {effectWithStyle_: () => object({kind:'glass'})},
     UIBlurEffect: {effectWithStyle_: () => object({kind:'blur'})},
@@ -168,17 +196,38 @@ export function phone({width = 402, height = 874, cut = [138,11,126,37],
     return hook ? hook(self,orig,...args) : orig(...args);
   }
   function banner({frame = [12,62,width-24,80], lines = 6, app = 'com.apple.MobileSMS',
-                   parent = win, reentrant = false} = {}) {
+                   parent = win, reentrant = false, basic = false, iconClass = 'NCBadgedIconView'} = {}) {
     const root = make('UIView', frame, parent);
     const look = make('NCNotificationShortLookView', root.bounds(), root);
     const platter = make('NCPlatterView', look.bounds(), look);
     const material = make('MTMaterialView', platter.bounds(), platter);
     const content = make('NCNotificationSeamlessContentView', platter.bounds(), platter);
-    const body = make('NCNotificationBodyLabel', [64,30,frame[2]-88,36], content);
+    const w = frame[2];
+    let icon, title, date;
+    if (!basic) {
+      icon = make(iconClass, [12,17,40,40], content);
+      title = make('UILabel', [64,10,w-128,18], content);
+      title.setText_('Messages');
+      date = make('NCDateLabel', [w-52,10,36,18], content);
+      date.setText_('now');
+      date.setTextAlignment_(2);
+    }
+    const body = make('NCNotificationBodyLabel', [64,30,w-88,18*Math.min(lines,2)], content);
+    body.setText_(lines===1 ? 'See you soon.' : 'A longer message. '.repeat(lines*2));
     platter.layer().setShadowOpacity_(0.35);
     look.setMaximumNumberOfSecondaryTextLines_(2);
     body.setNumberOfLines_(2);
-    body.sizeThatFits_ = ([w,h]) => [w, Math.min(h, 18*Math.min(lines,body.numberOfLines() || lines))];
+    body.sizeThatFits_ = ([w,h]) => [Math.min(w,body.text().length*8), Math.min(h, 18*Math.min(lines,body.numberOfLines() || lines))];
+    const original = new Map();
+    function saveLayout() {
+      original.clear();
+      for (const v of walk(root)) original.set(v,{
+        frame:v.frame().slice(), center:v.center(), transform:v.transform().slice(), clipsToBounds:v.clipsToBounds(),
+        textAlignment:v.textAlignment(), hidden:v.isHidden(), alpha:v.alpha(),
+        fit:v.adjustsFontSizeToFitWidth(), minimum:v.minimumScaleFactor()
+      });
+    }
+    saveLayout();
     const id = ++sequence;
     const request = object({sectionIdentifier: () => app, notificationIdentifier: () => String(id)});
     const calls = [];
@@ -186,6 +235,7 @@ export function phone({width = 402, height = 874, cut = [138,11,126,37],
       _updatePreferredContentSize() { if (reentrant) fire('viewDidLayoutSubviews'); }
     });
     function fire(sel, ...args) {
+      if (!calls.length) saveLayout(); // Include any customizations made before the first callback.
       return invoke(controller, sel, vc, (...args) => { calls.push({sel,args}); }, ...args);
     }
     if (reentrant) {
@@ -203,7 +253,8 @@ export function phone({width = 402, height = 874, cut = [138,11,126,37],
       root.removeFromSuperview();
       fire('viewDidDisappear:',true);
     }
-    return {root, look, platter, material, content, body, vc, request, calls, fire, show, hide};
+    return {root, look, platter, material, content, icon, title, date, body, original,
+            vc, request, calls, fire, show, hide};
   }
   vm.runInNewContext(script, {
     cls, pref: k => prefs[k], onPrefs: fn => { notify = fn; }, onSwitch: fn => { switched = fn; },
@@ -229,7 +280,7 @@ export function phone({width = 402, height = 874, cut = [138,11,126,37],
 const taps = b => b.calls.filter(c => c.sel === '_handleTapOnView:');
 const shards = p => p.animations.filter(a => a.key === 'bannerflux.fracture');
 function readable(b) {
-  for (const v of [b.root,b.look,b.platter,b.content,b.body]) {
+  for (const v of [b.root,b.look,b.platter,b.content,b.body,b.icon,b.title].filter(Boolean)) {
     assert.equal(v.isHidden(), false, v.name);
     assert.equal(v.alpha(), 1, v.name);
     assert.equal(v.layer().opacity(), 1, v.name);
@@ -251,8 +302,22 @@ function restored(b) {
   assert.equal(b.look.maximumNumberOfSecondaryTextLines(), 2);
   assert.equal(b.body.numberOfLines(), 2);
   const native = walk(b.root);
-  assert.equal(native.length, 6);
-  for (const v of native) assert.equal(v.layer().animations.size, 0, v.name + ' still animated');
+  assert.equal(native.length, b.original.size);
+  assert.ok(native.every(v => b.original.has(v)));
+  for (const v of [b.icon,b.title,b.date,b.body].filter(Boolean)) {
+    const orig=b.original.get(v);
+    assert.deepEqual(v.frame(),orig.frame,v.name+' frame');
+    assert.deepEqual(v.transform(),orig.transform,v.name+' transform');
+    assert.equal(v.textAlignment(),orig.textAlignment,v.name+' alignment');
+    assert.equal(v.adjustsFontSizeToFitWidth(),orig.fit,v.name+' font fitting');
+    assert.equal(v.minimumScaleFactor(),orig.minimum,v.name+' minimum font scale');
+    assert.equal(v.isHidden(),orig.hidden,v.name+' visibility');
+    assert.equal(v.alpha(),orig.alpha,v.name+' alpha');
+  }
+  for (const v of native) {
+    assert.equal(v.layer().animations.size, 0, v.name + ' still animated');
+    assert.equal(v.clipsToBounds(),b.original.get(v).clipsToBounds,v.name+' clipping');
+  }
 }
 function idle(p) {
   p.tick(5);
@@ -271,6 +336,9 @@ test('the presentation switch and animation picker default to Dynamic Island and
   assert.equal(effect.kind, 'choice');
   assert.deepEqual(effect.options, effects);
   assert.equal(effect.default, 'Jelly');
+  const fade = pkg.prefs.find(p => p.key === 'fadeIsland');
+  assert.equal(fade.kind,'switch');
+  assert.equal(fade.default,true);
 });
 
 test('all six combinations forward UIKit callbacks and preserve one copy of native content', () => {
@@ -280,7 +348,9 @@ test('all six combinations forward UIKit callbacks and preserve one copy of nati
     p.tick(1.5);
     assert.ok(p.animations.length);
     assert.ok(b.material.isHidden() || b.platter.isBackgroundHidden());
-    assert.equal(walk(p.win).filter(v => v.name.includes('Label')).length, 1);
+    const labels=walk(p.win).filter(v => v.name.endsWith('Label'));
+    assert.equal(labels.length,3);
+    assert.ok([b.title,b.date,b.body].every(v => labels.includes(v)));
     readable(b);
     b.fire('_handleTapOnView:', b.look);
     assert.equal(taps(b)[0].args[0], b.look);
@@ -490,22 +560,26 @@ test('early dismissal and lock discard incomplete Glass Pill batches', () => {
 });
 
 test('preview is touch-through, synthetic, and cycles examples on both switch edges', () => {
-  const p = phone(), titles = [];
-  for (let i=0; i<6; i++) {
-    p.change({test:i%2 === 0});
-    const visible = p.windows.filter(w => !w.isHidden()).flatMap(walk);
-    const labels = visible.filter(v => v.name === 'UILabel');
-    assert.equal(labels.length, 2);
-    assert.match(labels[1].text(), /Test notification/i);
-    titles.push(labels[0].text());
-    let passes = false;
-    for (let v=labels[0]; v; v=v.parent) if (!v.userInteractionEnabled()) passes = true;
-    assert.ok(passes);
-    idle(p);
+  const apps = ['Messages','Mail','YouTube','Podcasts','Snapchat','Instagram'];
+  for (const options of [{island:true},{island:false},{island:true,cut:null}]) {
+    const p = phone(options);
+    for (let i=0; i<apps.length; i++) {
+      p.change({test:i%2 === 0});
+      const visible = p.windows.filter(w => !w.isHidden()).flatMap(walk);
+      const labels = visible.filter(v => v.name === 'UILabel');
+      assert.equal(labels.length, options.island && options.cut!==null ? 3 : 2);
+      assert.ok(labels.some(l=>l.text()===apps[i]));
+      assert.ok(labels.some(l=>/Test notification/i.test(l.text())));
+      for (const label of labels) {
+        let passes = false;
+        for (let v=label; v; v=v.parent) if (!v.userInteractionEnabled()) passes = true;
+        assert.ok(passes);
+      }
+      idle(p);
+    }
+    assert.ok(p.windows.length <= 2, 'one reusable preview window');
+    assert.ok(p.gone.length <= 2, 'preview cleanup must stay bounded');
   }
-  assert.equal(new Set(titles).size, 6);
-  assert.ok(p.windows.length <= 2, 'one reusable preview window');
-  assert.ok(p.gone.length <= 2, 'preview cleanup must stay bounded');
 });
 
 test('live bursts do not allocate windows or accumulate per-notification cleanup registrations', () => {
@@ -601,7 +675,9 @@ test('incoming notification interrupts synthetic content and stale preview timer
   b.show();
   p.tick(4);
   assert.equal(p.windows.filter(w => !w.isHidden()).length, 1);
-  assert.equal(walk(p.win).filter(v => v.name === 'UILabel').length, 0);
+  const labels = walk(p.win).filter(v => v.name === 'UILabel');
+  assert.equal(labels.length,1);
+  assert.ok(labels[0]===b.title);
   assert.equal(shards(p).length, 0);
   readable(b);
   b.hide();
@@ -697,10 +773,11 @@ test('Island Jelly alternates stretch, squash and roll before settling', () => {
   idle(p);
 });
 
-test('rotated Island Jelly stays on screen at 120 Hz across banner sizes', () => {
-  for (const width of [393,402,430]) for (const height of [74,180]) {
+test('rotated Island Jelly stays on screen at 120 Hz across compact and fallback sizes', () => {
+  const layouts=[{lines:1},{lines:2},{basic:true},{basic:true,height:180}];
+  for (const width of [393,402,430]) for (const {height=74,...layout} of layouts) {
     const cut=[(width-126)/2,11,126,37];
-    const p=phone({width,cut}), b=p.banner({frame:[12,58,width-24,height]});
+    const p=phone({width,cut}), b=p.banner({...layout,frame:[12,58,width-24,height]});
     b.show();
     const [entry]=motion(p);
     checkBubble(entry,cut);
@@ -749,7 +826,7 @@ test('Island Jelly reveals moving content on the original schedule, before the b
 });
 
 test('tapping during the Jelly wobble expands immediately and clears transient motion', () => {
-  const p=phone(), b=p.banner();
+  const p=phone(), b=p.banner({basic:true});
   b.vc._updatePreferredContentSize=()=>b.platter.setFrame_([0,0,378,174]);
   b.show();
   p.tick(.52);
@@ -772,7 +849,7 @@ for (const settings of combinations) {
   test(title + ' uses matching live and preview motion', () => {
     const cut = [138,11,126,37];
     const live = phone({...settings,cut}), sample = phone({...settings,cut});
-    const b = live.banner({frame:[12,58,378,74]});
+    const b = live.banner({lines:1,frame:[12,58,378,74]});
     b.show();
     sample.change({test:true});
     const glass = animation === 'Glass Pill';
@@ -781,7 +858,8 @@ for (const settings of combinations) {
       assert.equal(motion(p).length, island ? 1 : 0);
       assert.equal(drops.length, island ? 0 : 1);
       if (island) {
-        checkBubble(motion(p)[0],cut,false,animation === 'Jelly');
+        checkBubble(motion(p)[0],cut,false,animation !== 'Soft Bounce');
+        assert.equal(motion(p)[0].layer.view.frame()[3],82);
         assert.deepEqual(track(motion(p,'reveal')[0],'opacity').values.slice(0,2),[0,0]);
       } else {
         const [duration,values] = classicDrops[animation];
@@ -816,26 +894,36 @@ for (const settings of combinations) {
   });
 }
 
-test('each Island animation has a distinct stretch and timing', () => {
-  const curves = new Set(), durations = new Set();
-  for (const animation of effects) {
-    const p = phone({island:true,animation}), b = p.banner();
-    b.show();
-    const [entry] = motion(p);
-    durations.add(entry.animation.duration);
-    curves.add(JSON.stringify(['x','y'].map(axis => track(entry,'transform.scale.'+axis).values)));
-    p.tick(1.5);
-    b.hide();
-    idle(p);
+test('Island Glass Pill and Jelly have identical entrances and different exits', () => {
+  for (const sample of [false,true]) {
+    const profiles = {};
+    for (const animation of effects) {
+      const p = phone({island:true,animation});
+      const b = sample ? null : p.banner({lines:1});
+      if (sample) p.change({test:true});
+      else b.show();
+      p.tick(1.5);
+      assert.equal(shards(p).length,0);
+      const [entry] = motion(p);
+      assert.equal(entry.animation.duration, animation==='Soft Bounce' ? .68 : 1.18);
+      profiles[animation] = p.animations.map(({key,at,animation:a}) =>
+        [key,at,a.duration,(a.tracks || [a]).map(t => [t.path,t.values,t.times,t.duration])]);
+      if (sample) p.tick(1);
+      else b.hide();
+      assert.equal(shards(p).length,animation==='Glass Pill' ? 24 : 0);
+      assert.equal(motion(p).length,animation==='Glass Pill' ? 1 : 2);
+      if (b) restored(b);
+      idle(p);
+    }
+    assert.deepEqual(profiles['Glass Pill'],profiles.Jelly);
+    assert.notDeepEqual(profiles['Soft Bounce'],profiles.Jelly);
   }
-  assert.equal(curves.size,3);
-  assert.equal(durations.size,3);
 });
 
 test('real and synthetic bubbles expand around the cutout and contract along the same edge', () => {
   for (const [width,cut] of [[393,[134,11,125,37]], [430,[152,12,126,37]], [402,[138,11,126,37]]]) {
     const live = phone({width,cut}), sample = phone({width,cut});
-    const b = live.banner({frame:[12,cut[1]+cut[3]+10,width-24,74]});
+    const b = live.banner({lines:1,frame:[12,cut[1]+cut[3]+10,width-24,74]});
     b.show();
     sample.change({test:true});
     for (const p of [live,sample]) {
@@ -863,7 +951,7 @@ test('real and synthetic bubbles expand around the cutout and contract along the
 
 test('the native slide stays concealed even with an initial thumbnail or negative origin', () => {
   for (const mini of [true,false]) {
-    const p = phone(), b = p.banner({frame:[12,-69,378,80]});
+    const p = phone(), b = p.banner({basic:true,frame:[12,-69,378,80]});
     if (mini) b.platter.setFrame_([0,0,175,45]);
     b.fire('viewWillAppear:',true);
     p.tick(.045);
@@ -956,7 +1044,7 @@ test('interruption before content reveal cannot flash notification text', () => 
 });
 
 test('changing presentation, animation or height on an existing notification never replays the entrance', () => {
-  const p=phone(), b=p.banner();
+  const p=phone(), b=p.banner({basic:true});
   b.show();
   p.tick(motion(p)[0].animation.duration+.05);
   b.platter.setFrame_([0,0,378,174]);
@@ -1040,7 +1128,7 @@ test('live and preview glass share a clipped, rounded silhouette without edge st
       if (!host) p.change({test:true});
       const surfaces=walk(host || p.windows.at(-1)).filter(v=>v.name==='UIVisualEffectView');
       assert.equal(surfaces.length,1);
-      const base=surfaces[0], shell=base.parent, radius=settings.island?44:28;
+      const base=surfaces[0], shell=base.parent, radius=settings.island?Math.min(44,shell.frame()[3]/2):28;
       for (const v of [base,shell]) {
         assert.equal(v.layer().cornerRadius(),radius);
         assert.equal(v.clipsToBounds(),true);
@@ -1134,4 +1222,191 @@ test('swiping during Island Jelly unwinds the current tilt without snapping to f
   close(closing.layer.view.frame()[3],h*sy);
   restored(b);
   idle(p);
+});
+
+test('compact headers straddle the measured cutout and messages keep the full center row', () => {
+  for (const rtl of [false,true]) for (const width of [375,393,402,430]) {
+    const cut=[(width-126)/2+3,11,126,37];
+    const p=phone({width,cut}), b=p.banner({lines:1});
+    const group=p.make('UIView',[36,7,width-94,60],b.content);
+    group.addSubview_(b.title);group.addSubview_(b.body);
+    b.content.setEffectiveUserInterfaceLayoutDirection_(Number(rtl));
+    for (const v of [b.root,group,b.platter]) v.setClipsToBounds_(true);
+    b.show();
+    const frame=v=>v.convertRect_toView_(v.bounds(),p.win);
+    const check=()=>{
+      const [x,y,w,h]=frame(motion(p)[0].layer.view);
+      assert.deepEqual([x,y,w,h],[12,11,width-24,82]);
+      const [tx,ty,tw,th]=frame(b.title), [dx,dy,dw]=frame(b.date);
+      const [ix,iy,iw,ih]=frame(b.icon);
+      close(iw*b.icon.transform()[0],25);
+      close(iy+ih/2,ty+th/2);
+      close(dy,ty);
+      assert.ok(rtl ? ix+iw/2>tx+tw : ix+iw/2<tx);
+      const [firstEnd,lastStart]=rtl?[dx+dw,tx]:[tx+tw,dx];
+      assert.ok(firstEnd<=cut[0]-6 && lastStart>=cut[0]+cut[2]+6);
+      assert.deepEqual(frame(b.body),[x+20,y+cut[3]+6,w-40,23]);
+      assert.equal(b.body.textAlignment(),1);
+      assert.equal(b.title.textAlignment(),rtl?2:0);
+      assert.equal(b.date.textAlignment(),rtl?0:2);
+      assert.ok(b.title.adjustsFontSizeToFitWidth());
+      for (const v of [b.root,group,b.platter]) assert.equal(v.clipsToBounds(),false);
+    };
+    check();
+    p.hooks.get('NCNotificationSeamlessContentView.layoutSubviews')(b.content,()=>{
+      for (const v of [b.title,b.body,b.icon]) v.setFrame_(b.original.get(v).frame);
+    });
+    check();
+    assert.equal(motion(p).length,1);
+    p.change({island:false});
+    for (const v of [b.title,b.body,b.icon,b.date]) assert.deepEqual(v.frame(),b.original.get(v).frame);
+    b.hide();restored(b);idle(p);
+  }
+});
+
+test('compact preview and live notification share the same header and centered body slots', () => {
+  const p=phone(), b=p.banner({lines:1});
+  const q=phone();
+  b.show();q.change({test:true});
+  const labels=walk(q.windows[1]).filter(v=>v.name==='UILabel');
+  const expected=[b.title,b.date,b.body];
+  assert.equal(labels.length,3);
+  assert.equal(labels[1].text(),'now');
+  labels.forEach((label,i)=>{
+    const native=expected[i];
+    assert.equal(label.textAlignment(),native.textAlignment());
+    assert.deepEqual(label.convertRect_toView_(label.bounds(),q.windows[1]),
+      native.convertRect_toView_(native.bounds(),p.win));
+  });
+  b.hide();idle(p);idle(q);
+});
+
+test('long compact messages gain height on tap and shatter from the updated silhouette', () => {
+  for (const collapse of [false,true]) {
+    const p=phone({animation:'Glass Pill'}), b=p.banner({lines:6,reentrant:true});
+    b.show();p.tick(.5);
+    const shell=motion(p)[0].layer.view;
+    assert.equal(shell.frame()[3],95);
+    b.fire('_handleTapOnView:',b.look);
+    assert.equal(taps(b).length,0);
+    assert.equal(shell.frame()[3],167);
+    assert.deepEqual(b.body.convertRect_toView_(b.body.bounds(),p.win),[32,54,338,108]);
+    if (collapse) {
+      p.change({expand:false});
+      assert.equal(shell.frame()[3],95);
+      assert.equal(b.body.frame()[3],36);
+    }
+    p.tick(1);
+    b.hide();
+    assert.equal(shards(p).length,24);
+    assert.deepEqual(shards(p)[0].layer.parent.view.bounds(),shell.bounds());
+    restored(b);idle(p);
+  }
+});
+
+test('attachments, additional labels and large headers retain native layout', () => {
+  for (const extra of ['NCNotificationAttachmentView','UILabel','large font']) {
+    const p=phone(), b=p.banner({lines:1});
+    if (extra==='large font') b.title.setFont_(font(28));
+    else p.make(extra,[70,44,48,20],b.content);
+    b.show();p.tick(1.5);
+    assert.equal(motion(p)[0].layer.view.frame()[3],131);
+    for (const v of [b.icon,b.title,b.date,b.body]) assert.deepEqual(v.frame(),b.original.get(v).frame);
+    b.hide();restored(b);idle(p);
+  }
+});
+
+const fades=p=>p.windows.flatMap(walk).filter(v=>v.name==='UIImageView' && v.image()?.bytes);
+test('the fade blends smoothly to fully transparent edges on both sides and below', () => {
+  const p=phone();
+  p.change({test:true});
+  // The embedded texture is one grayscale + alpha PNG with a Sub filter.
+  const data=fades(p)[0].image().bytes;
+  const w=data.readUInt32BE(16), h=data.readUInt32BE(20);
+  assert.equal(data[25],4);
+  const raw=inflateSync(data.subarray(41,41+data.readUInt32BE(33)));
+  let last;
+  for (let y=0;y<h;y++) {
+    const offset=y*(2*w+1), row=[];
+    assert.equal(raw[offset],1);
+    for (let x=0;x<w;x++) {
+      assert.equal(raw[offset+2*x+1],0);
+      row.push(((row[x-1]||0)+raw[offset+2*x+2])&255);
+    }
+    assert.deepEqual(row.slice().reverse(),row);
+    assert.equal(row[0],0);
+    assert.ok(row.slice(1,Math.ceil(w/2)).every((a,i)=>a>=row[i]));
+    if (y<h/2) assert.equal(row[Math.floor(w/2)],255);
+    else assert.ok(row.every((a,i)=>a<=last[i]));
+    last=row;
+  }
+  assert.ok(last.every(a=>a===0));
+  idle(p);
+});
+
+test('Fade Dynamic Island can change in place on all live and test bubbles without replay', () => {
+  assert.equal(pkg.prefs.find(p=>p.key==='fadeIsland').title,'Fade Dynamic Island');
+  for (const animation of effects) for (const preview of [false,true]) {
+    const cut=[140,11,126,37], p=phone({animation,cut,fadeIsland:undefined});
+    const b=preview?null:p.banner({lines:1});
+    if (b) b.show(); else p.change({test:true});
+    const shell=motion(p)[0].layer.view;
+    assert.equal(fades(p).length,1);
+    const [v]=fades(p);
+    assert.equal(v.parent,shell);
+    assert.equal(v.userInteractionEnabled(),false);
+    assert.deepEqual(v.frame(),[70,0,242,65]);
+    assert.equal(v.image().bytes.subarray(0,8).toString('hex'),'89504e470d0a1a0a');
+    p.change({fadeIsland:0});
+    assert.equal(fades(p).length,0);
+    assert.ok(shell.parent.children.some(v=>v.frame().every((n,i)=>n===cut[i])));
+    p.tick(1.25);
+    p.change({fadeIsland:true});p.change({fadeIsland:true});
+    assert.equal(fades(p).length,1);
+    assert.equal(fades(p)[0].image(),v.image());
+    assert.equal(motion(p).length,1);
+    if (b) b.hide(); else p.tick(1.15);
+    assert.equal(shards(p).length,animation==='Glass Pill'?24:0);
+    idle(p);assert.equal(fades(p).length,0);
+  }
+});
+
+test('fade stays absent on Classic, unsupported displays, opt-out or missing image support', () => {
+  for (const options of [{island:false},{cut:null},{fadeIsland:false},{missing:['NSData']}]) {
+    const p=phone(options), b=p.banner({lines:1});
+    b.show();assert.equal(fades(p).length,0);
+    b.hide();restored(b);idle(p);
+    p.change({test:true});
+    assert.equal(fades(p).length,0);
+    assert.ok(walk(p.windows[1]).some(v=>v.name==='UILabel'));
+    idle(p);
+  }
+});
+
+test('native wrappers without text alignment use measured widths, centered below the Island', () => {
+  const p=phone(), b=p.banner({lines:1});
+  for (const v of [b.date,b.body]) v.setTextAlignment_=undefined;
+  b.show();
+  const [x,y,w]=b.body.convertRect_toView_(b.body.bounds(),p.win);
+  assert.equal(x+w/2,201);
+  assert.equal(y,54);
+  assert.ok(w<338);
+  assert.equal(b.date.frame()[0]+b.date.frame()[2],378-18);
+  b.hide();restored(b);idle(p);
+});
+
+test('a collapsed icon or late attachment releases compact layout before the next native pass', () => {
+  for (const attachment of [false,true]) {
+    const p=phone(), b=p.banner({lines:1});
+    b.show();p.tick(.3);
+    const incoming=attachment && p.make('NCNotificationAttachmentView',[22,30,24,24],b.content);
+    if (!attachment) b.icon.setFrame_([0,0,0,0]);
+    b.fire('viewDidLayoutSubviews');
+    assert.equal(motion(p)[0].layer.view.frame()[3],131);
+    assert.deepEqual(b.icon.transform(),b.original.get(b.icon).transform);
+    assert.deepEqual(b.body.frame(),b.original.get(b.body).frame);
+    if (incoming) incoming.removeFromSuperview();
+    else b.icon.setFrame_(b.original.get(b.icon).frame);
+    b.hide();restored(b);idle(p);
+  }
 });

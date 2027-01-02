@@ -1,4 +1,4 @@
-// Banner Flux 0.1.10 • Strezzy / JinSB
+// Banner Flux 0.1.11 • Strezzy / JinSB
 // SPDX-License-Identifier: GPL-3.0-only
 // Only decorates an existing, visible banner. iOS owns all notification data,
 // delivery, dismissal, gestures and navigation. The preview uses synthetic text.
@@ -176,18 +176,15 @@ function island(win){
 }
 // The stationary black center and the expanding surface share window coordinates.
 const closeTime=.44;
+const wobble={duration:jelly.duration,revealTime:.76};
 const entrances={
   'Soft Bounce':{
     duration:.68,
     wide:[0,.17,.49,.78,.96,1.009,.997,1,1,1,1],
     tall:[0,.02,.14,.57,.96,1.087,.976,1.012,.998,1,1]
   },
-  'Glass Pill':{
-    duration:.74,
-    wide:[0,.35,.88,1.018,.91,1.035,.96,1.015,.993,1,1],
-    tall:[0,.005,.048,.34,1.115,.91,1.038,.984,1.006,1,1]
-  },
-  Jelly:{duration:jelly.duration,revealTime:.76}
+  'Glass Pill':wobble,
+  Jelly:wobble
 };
 function core(parent,cut) {
   const v=box(cut);
@@ -198,6 +195,30 @@ function core(parent,cut) {
 }
 function bubbleFrame(cut,frame) {
   return [frame[0],cut[1],frame[2],frame[1]+frame[3]-cut[1]];
+}
+// A single black alpha texture avoids passing CGColor pointer arrays across
+// the bridge. Smoothstep from a 126 x 37 capsule to clear over 58 pt at
+// each side and 28 pt below. The app tint shows through the feather.
+const feather='iVBORw0KGgoAAAANSUhEUgAAAHkAAAAhCAQAAABXLsxYAAAEF0lEQVR42tWYi5KiQAxFG5WXoP//naO8BGGbzrMbdZ2tEWZJ4VapTO3xJp2bRIauyOzM3sQmMZmN3BxtFKZUUbi7sO/nNjKT2u/G5mCf2tmnI/Ppa7IxmrsZTG9upjOtaWzUprJxdbdEZd+v7aetjZv9/t0+OREoXQScMnCJyCd8BeSjQ56BUwe8s7HmNdqYoTuErh30DHlxsBdEvjJ0x9AecmSBDxYhXSh8csgn1Jk0nhVO7DP7FdRdqn23cXNKa50B94LQWunOIg/2mUkj7xzwrPEMVLgQ3BOqDMiZ0xhSen1gggal58QF5EoBwyu8O/8ooPMAOkcPNRZgDV1gWkMVQw1vdUFNQ0XXrLMAC/RC52hRx1TFJwV9wkqmOoak3m2kMeg8YnJTPUM1XxTwhSvaq+dIpXXq0lo0Ls1ZKV2yxtnmGmudW9b5qhT+wsomnTvUGZEjRqa0LgOFBRmOri3reFnPdIRp5AsfY35q21ZFyDEjwyEFaX1+gJxxc9oaeeQjrHmgMqU2HGGA3AsyHV75QuUzIxe/Hrli5K+Fyo0cYKHKx78m9v+hso9cL1WeazlxVvMYtKhz0JUJOf4VyD0j+535K2hTtbOdN6ll41xU7FlN0vms3Jd2XvGvOL56z4FdA2TwYNqBza4t6MuZSu2wL2t/nWBqb9ukYLzQPjvsy5LWbdiX4QBLgjZVBrUMVkS7r2jjFiXuq0ZN/TrWLermuy9JbfHYPnSpzEiupqho46OrUxpfPbN5xUpu2Ii4tA4nqSRw2c8mKRodtzGdYDb1+PhsknqgsT8vH7x5uQimZUIuvAXB+uMjjI56SVB5yDIxV968PITzsrad1J9lSaA3I0d22gK9ltagrwBTHfsbEVkQQD9mqxkiaxdGPkwneMEq07kNExWtgnbBX/tpWNiH0BoIxomGB0e9Cqp4OSDjxJ2Aw//kDn0Y7b8owQsFTMi5y4bEff+wgtKy94LWRP2YkCteCpDFpNbUux/LPEYGaHBiqbf2OzIuGRI6xHydP7vzklUf1TEcXjWj6jVfx45rNOY5sqQ3JThhS+SulukIA+TDh7ecEzYmSmtAbh1e7UXjPunQU3sp/QxZ1rsxa52hrjkvdEXjLVQWnWmx22C0rG/vr3JfI5MFPWCKJw4vQ1CKVKX1msiS2h0CtgjfundumM6DrHHfQyatATt2cNC+Uo5EHV5rHV9ygBE2oHdO2c59QrjTM7BXl2BDmvsRK+D1kAm6Rz0loHZf4pq3OilgA/gBIWP+VwN/GtmHJvCBUQf32Uvc95DhWwRO8Hu+oYrXQh45veke8GcA2OkdmPcvAIcg1D3jroFM2HdGHzHegv0+sjwRIaa8Gr4/ZzgnrOjJezXvw/4r8hL/07hL7G9j/hzyf3n9AcgxY08+jmGfAAAAAElFTkSuQmCC';
+let fadeImage=null;
+function updateFade(o,card=o.card,cut=o.cut){
+  if(!card||!cut)return;
+  o.card=card;o.cut=cut;
+  const value=pref('fadeIsland');
+  if(value!=null&&!value){detach(o.fade);o.fade=null;return;}
+  action(()=>{
+    if(!o.fade){
+      if(!fadeImage){
+        const data=cls('NSData').alloc().initWithBase64EncodedString_options_(feather,0);
+        fadeImage=data && cls('UIImage').imageWithData_(data);
+      }
+      if(!fadeImage)return;
+      const v=cls('UIImageView').alloc().initWithImage_(fadeImage);
+      v.setUserInteractionEnabled_(false);
+      card.addSubview_(v);o.fade=v;
+    }
+    o.fade.setFrame_([cut[0]-card.frame()[0]-58,0,cut[2]+116,cut[3]+28]);
+  });
 }
 function iris(v,f,duration,opacity,phase){
   const dark=box([0,0,f[2],f[3]]);
@@ -289,7 +310,7 @@ function openIsland(v,f,cut,mode,content) {
   // Keep the original text reveal time even while Jelly continues to wobble.
   const {duration,revealTime=duration}=entrances[mode], ramp=revealTime/duration;
   const letters=[['opacity',[0,0,.52,1,1],[0,.38*ramp,.49*ramp,.61*ramp,1]]];
-  const dark=mode==='Jelly'?jellyPop(v,f,cut,letters):morph(v,f,cut,mode);
+  const dark=entrances[mode]===wobble?jellyPop(v,f,cut,letters):morph(v,f,cut,mode);
   keys(content,'reveal',duration,letters);
   return dark;
 }
@@ -505,6 +526,128 @@ function child(root,test){
   return null;
 }
 const record=vc=>records.find(x=>same(x.vc,vc));
+// Header slots stop on either side of the actual cutout. Leave the entire
+// next row available to the message, including when it grows on a tap.
+function compactRows(left,w,cut,measured=0,rtl=false){
+  const [x,,cw,ch]=cut, cy=ch/2+2;
+  const leading=rtl?left+w-x-cw:x-left, trailing=w-leading-cw;
+  // Keep the header clear of the fixed camera even on the narrow recoil.
+  if(ch<28||leading<104||trailing<70)return null;
+  const dateWidth=Math.min(84,trailing-32), h=Math.max(23,Math.ceil(measured));
+  const slot=(x,y,width,height)=>[rtl?w-x-width:x,y,width,height];
+  return {
+    height:ch+6+h+16,
+    icon:slot(18,cy-12.5,25,25),
+    title:slot(50,cy-10.5,leading-64,21),
+    date:slot(w-18-dateWidth,cy-10.5,dateWidth,21),
+    body:[20,ch+6,w-40,h]
+  };
+}
+// Only reposition native, unambiguous text banners. Do not read or copy a
+// message, move a view between parents, or cover a subtitle or attachment.
+function compactParts(item){
+  const old=item.compact;
+  const content=old?old.content:child(item.platter,v=>instance(v,'NCNotificationSeamlessContentView'));
+  if(!content || !content.isDescendantOfView_(item.platter) || !item.platter.isDescendantOfView_(item.root))return null;
+  const parts={content,clips:[]}, views=Array.from(content.subviews());
+  for(let i=0;i<views.length;i++){
+    const v=views[i];
+    if(v.isHidden()||!rect(v.bounds()))continue;
+    const type=nameOf(v);
+    const key=/BadgedIconView/.test(type)?'icon':/DateLabel/.test(type)?'date':
+      /BodyLabel/.test(type)?'body':/Label/.test(type)?'title':null;
+    if(!key){
+      if(/Image|Thumbnail|Attachment|Button/.test(type))return null;
+      if(type==='UIView')views.push(...v.subviews());
+      if(views.length>36)return null;
+      continue;
+    }
+    if(parts[key] || (old && !same(old[key].v,v)))return null;
+    if(old){parts[key]=old[key];continue;}
+    const frame=v.frame(), alignment=can(v,'setTextAlignment:')?read(v,'textAlignment'):null;
+    if(!rect(frame))return null;
+    parts[key]={v,frame,alignment,parent:v.superview()};
+  }
+  const {icon,title,date,body}=parts;
+  if(!icon||!title||!date||!body)return null;
+  if(old)return old;
+  if(!can(body.v,'sizeThatFits:'))return null;
+  if([title,date].some(p=>read(read(p.v,'font'),'lineHeight')>23))return null;
+  icon.transform=read(icon.v,'transform');
+  icon.center=read(icon.v,'center');
+  if(!Array.isArray(icon.transform)||icon.transform.length!==6||!icon.transform.every(Number.isFinite)||
+     !Array.isArray(icon.center)||icon.center.length!==2||!icon.center.every(Number.isFinite))return null;
+  title.fit=read(title.v,'adjustsFontSizeToFitWidth');
+  title.minimum=read(title.v,'minimumScaleFactor');
+  parts.rtl=Number(read(content,'effectiveUserInterfaceLayoutDirection'))===1;
+  return parts;
+}
+function restoreCompact(item){
+  const parts=item.compact;
+  if(!parts)return;
+  item.compact=null;
+  const {icon,title,date,body,clips}=parts;
+  action(()=>icon.v.setTransform_(icon.transform));
+  if(same(icon.parent,read(icon.v,'superview')))action(()=>icon.v.setCenter_(icon.center));
+  if(title.fit!=null && title.minimum!=null)action(()=>{
+    title.v.setMinimumScaleFactor_(title.minimum);title.v.setAdjustsFontSizeToFitWidth_(title.fit);
+  });
+  for(const p of [title,date,body]){
+    if(p.alignment!=null)action(()=>p.v.setTextAlignment_(p.alignment));
+    if(same(p.parent,read(p.v,'superview')))action(()=>p.v.setFrame_(p.frame));
+  }
+  for(const v of clips)action(()=>v.setClipsToBounds_(true));
+  action(()=>parts.content.setNeedsLayout());
+}
+function positionCompact(item){
+  const parts=item.compact;
+  if(!parts)return;
+  const {icon,title,date,body,rows,rtl,clips}=parts;
+  const {platter,root}=item, visited=[];
+  const move=(p,slot,align)=>{
+    const v=p.v, parent=v.superview();
+    // The header sits above the original platter. Only relax clipping along
+    // the paths to these four views, and restore it on every teardown.
+    for(let a=parent;a;a=a.superview()){
+      if(visited.some(v=>same(v,a)))break;
+      visited.push(a);
+      if(a.clipsToBounds()){
+        if(!clips.some(c=>same(c,a)))clips.push(a);
+        a.setClipsToBounds_(false);
+      }
+      if(same(a,root))break;
+    }
+    let [x,y,w,h]=slot;
+    // Some OS versions expose a wrapping view instead of a UILabel. Fit
+    // its bounds to the text it reports and place that box in the slot.
+    if(p!==icon && p.alignment==null){
+      const measured=can(v,'sizeThatFits:') && action(()=>v.sizeThatFits_([w,h])[0]);
+      const size=Math.min(w,Number.isFinite(measured)&&measured>0?Math.ceil(measured)+2:p.frame[2]);
+      x+=align===1?(w-size)/2:align===2?w-size:0;
+      w=size;
+    }
+    const frame=platter.convertRect_toView_([x+parts.dx,y+parts.dy,w,h],parent);
+    if(!rect(frame))throw Error('invalid slot');
+    if(p===icon){
+      const b=v.bounds();
+      if(!rect(b) || Math.max(b[2],b[3])<1)throw Error('invalid icon');
+      const k=w/Math.max(b[2],b[3]);
+      const center=[frame[0]+w/2,frame[1]+h/2];
+      if(Math.abs(v.transform()[0]-k)>.001)v.setTransform_([k,0,0,k,0,0]);
+      const pos=v.center();
+      if(center.some((n,i)=>Math.abs(n-pos[i])>.25))v.setCenter_(center);
+    }else{
+      if(p.alignment!=null && v.textAlignment()!==align)v.setTextAlignment_(align);
+      const current=v.frame();
+      if(frame.some((n,i)=>Math.abs(n-current[i])>.25))v.setFrame_(frame);
+    }
+  };
+  if(title.fit!=null && title.minimum!=null && !title.v.adjustsFontSizeToFitWidth()){
+    title.v.setMinimumScaleFactor_(.75);title.v.setAdjustsFontSizeToFitWidth_(true);
+  }
+  move(icon,rows.icon);move(title,rows.title,rtl?2:0);
+  move(date,rows.date,rtl?0:2);move(body,rows.body,1);
+}
 function location(item){
   const {win,platter}=item;
   const f=platter.convertRect_toView_(platter.bounds(),win), screen=win.bounds();
@@ -521,7 +664,7 @@ function endEntrance(item){
 }
 function restoreLines(item,resize=false){
   if(item.limit==null)return;
-  const limit=item.limit;item.limit=null;
+  const limit=item.limit;item.limit=null;item.expandedHeight=null;
   action(()=>item.look.setMaximumNumberOfSecondaryTextLines_(limit));
   action(()=>item.look.setNeedsLayout());
   if(resize&&!item.leaving&&read(item.look,'window'))action(()=>item.vc._updatePreferredContentSize());
@@ -545,6 +688,7 @@ function forget(item){
     if(shadow!=null && read(layer,'shadowOpacity')===0)action(()=>layer.setShadowOpacity_(shadow));
     if(border!=null && read(layer,'borderWidth')===0)action(()=>layer.setBorderWidth_(border));
   }
+  restoreCompact(item);
   restoreLines(item);
 }
 function background(item,frame){
@@ -557,6 +701,7 @@ function background(item,frame){
     const o=stage(item.win,item.token,true);
     if(!o)throw Error('missing mount');
     o.root.addSubview_(skin);
+    updateFade(o,skin,item.cut);
     core(o.root,item.cut);
   }else{
     skin.setAutoresizingMask_(18);
@@ -606,8 +751,22 @@ function target(item,b){
   if(!cut||b[2]<=cut[2]||b[2]>width+4||b[2]<width*.65)return null;
   const f=location(item);
   const bottom=cut[1]+cut[3];
-  const y=f && Math.abs(f[2]-b[2])<2 && f[1]>=bottom-2 && f[1]<bottom+48 ? f[1] : bottom+8;
-  return bubbleFrame(cut,[(width-b[2])/2,y,b[2],b[3]]);
+  const placed=f && Math.abs(f[2]-b[2])<2 && f[1]>=bottom-2 && f[1]<bottom+48;
+  const left=(width-b[2])/2, y=placed?f[1]:bottom+8;
+  const parts=action(()=>compactParts(item));
+  if(parts){
+    const h=item.expandedHeight || action(()=>parts.body.v.sizeThatFits_([b[2]-40,win.bounds()[3]])[1]);
+    const rows=Number.isFinite(h) && h>0 && h<win.bounds()[3]*.8 && compactRows(left,b[2],cut,h,parts.rtl);
+    if(rows){
+      parts.dx=left-(placed?f[0]:left)+b[0];
+      parts.dy=cut[1]-y+b[1];
+      parts.rows=rows;
+      item.compact=parts;
+      return [left,cut[1],b[2],rows.height];
+    }
+  }
+  if(item.compact){endEntrance(item);restoreCompact(item);}
+  return bubbleFrame(cut,[left,y,b[2],b[3]]);
 }
 function layout(item){
   if(!item||item.leaving||item.superseded)return;
@@ -623,12 +782,16 @@ function layout(item){
     if(!cut||cut.some((n,i)=>Math.abs(n-item.cut[i])>.5)||!(next=target(item,b))){
       forget(item);return;
     }
+    try{positionCompact(item);}catch(_){forget(item);return;}
     // Updating the model height mid-bounce would move the anchored edge.
     // Keep the target fixed until the last keyframe, then use the real size.
     if(item.iris)return;
   }
   const current=shell.frame();
-  if(!current || next.some((n,i)=>Math.abs(n-current[i])>.5))shell.setFrame_(next);
+  if(!current || next.some((n,i)=>Math.abs(n-current[i])>.5)){
+    shell.setFrame_(next);
+    if(item.cut && fx && fx.owner===item.token)updateFade(fx);
+  }
   if(item.mode==='Glass Pill')prepare(item,next,item.radius,item.rgb);
 }
 
@@ -685,13 +848,14 @@ function show(vc,early){
   const platter=child(look,v=>instance(v,'NCPlatterView')) || look;
   const b=platter.bounds();
   if(!rect(b)||b[2]<145||b[3]<30)return;
+  for(const older of records.slice())if(same(older.look,look))forget(older);
   const item={vc,root,win,look,platter,id,requestKey,mode,anchored,cut,hidden:[],edges:[],token:{}};
   const frame=cut && target(item,b);
   // A half-laid-out thumbnail isn't a reason to commit to a stock entrance.
   if(cut && !frame && animateNow && p)return;
   if(!frame)item.cut=null;
   for(const older of records.slice()){
-    if(same(older.look,look)||!read(older.look,'window'))forget(older);
+    if(!read(older.look,'window'))forget(older);
     else if(!older.superseded){
       older.superseded=true;
       older.batch=null;
@@ -707,6 +871,7 @@ function show(vc,early){
   try{
     item.rgb=accent(id);
     background(item,frame);
+    positionCompact(item);
     if(frame && animateNow){
       item.openedAt=Date.now();
       item.iris=openIsland(item.shell,frame,cut,mode,root);
@@ -741,7 +906,7 @@ function leave(vc){
   let shown=read(surface,'frame'), tilt=0;
   // A tilted layer's frame is its bounding rectangle, not its glass size.
   // Recover the unrotated dimensions so a swipe continues the current pose.
-  if(mode==='Jelly' && item.cut && rect(shown)){
+  if(entrances[mode]===wobble && item.cut && rect(shown)){
     const m=read(surface,'affineTransform');
     if(Array.isArray(m) && m.length===6 && m.every(Number.isFinite)){
       const b=shell.bounds(), w=b[2]*Math.hypot(m[0],m[1]), h=b[3]*Math.hypot(m[2],m[3]);
@@ -816,6 +981,7 @@ function expand(item){
   endEntrance(item);
   try{
     item.limit=normal;
+    item.expandedHeight=Math.min(full,lines*line);
     look.setMaximumNumberOfSecondaryTextLines_(lines);
     look.setNeedsLayout();
     vc._updatePreferredContentSize();
@@ -837,28 +1003,40 @@ function preview(){
     const cut=anchored?island(host):null;
     const width=host.bounds()[2], w=Math.min(width-24,420);
     const body=[(width-w)/2,cut?cut[1]+cut[3]+10:62,w,74];
-    const frame=cut?bubbleFrame(cut,body):body;
+    const rows=cut && compactRows(body[0],w,cut);
+    const frame=rows?[body[0],cut[1],w,rows.height]:cut?bubbleFrame(cut,body):body;
     const radius=cut?Math.min(44,frame[3]/2):28;
     const card=pane(frame,rgb,radius,false,!!cut);
     card.setOverrideUserInterfaceStyle_(2);
-    const lines=box(cut?body:[0,0,w,74]);
+    const lines=box(rows?frame:cut?body:[0,0,w,74]);
     const img=iconFor(sample[0]), left=img?72:22;
     if(img){
       const icon=cls('UIImageView').alloc().initWithImage_(img);
-      icon.setFrame_([16,17,40,40]);icon.setClipsToBounds_(true);
-      icon.layer().setCornerRadius_(10);
+      icon.setFrame_(rows?rows.icon:[16,17,40,40]);icon.setClipsToBounds_(true);
+      icon.layer().setCornerRadius_(rows?6:10);
       lines.addSubview_(icon);
     }
-    const font=cls('UIFont');
-    for(const [y,s,bold] of [[14,sample[1],true],[37,'Test notification  ·  '+mode,false]]){
+    const font=cls('UIFont'), message='Test notification  ·  '+mode;
+    const labels=rows?
+      [[rows.title,sample[1],14,true,0],[rows.date,'now',14,false,2],[rows.body,message,17,false,1]]:
+      [[[left,14,w-left-12,22],sample[1],16,true],[[left,37,w-left-12,22],message,15,false]];
+    for(const [bounds,s,size,bold,alignment] of labels){
       const label=cls('UILabel').new();
-      label.setFrame_([left,y,w-left-12,22]);label.setText_(s);label.setTextColor_(C.whiteColor());
-      label.setFont_(bold?font.boldSystemFontOfSize_(16):font.systemFontOfSize_(15));
+      label.setFrame_(bounds);label.setText_(s);label.setTextColor_(C.whiteColor());
+      label.setFont_(bold?font.boldSystemFontOfSize_(size):font.systemFontOfSize_(size));
+      if(rows){
+        label.setTextAlignment_(alignment);
+        if(bold && can(label,'setAdjustsFontSizeToFitWidth:')){
+          label.setMinimumScaleFactor_(.75);label.setAdjustsFontSizeToFitWidth_(true);
+        }
+        if(alignment===2)label.setAlpha_(.8);
+      }
       lines.addSubview_(label);
     }
     o.root.addSubview_(card);
     if(!cut)card.addSubview_(lines);
     if(cut){
+      updateFade(o,card,cut);
       core(o.root,cut);
       o.root.addSubview_(lines);
       openIsland(card,frame,cut,mode,lines);
@@ -924,6 +1102,11 @@ watch(kind,'viewDidLayoutSubviews',vc=>{
   if(waiting(vc))show(vc,true);
   else if(records.length)layout(record(vc));
 });
+// A native content-only layout can put labels back without laying out its VC.
+watch('NCNotificationSeamlessContentView','layoutSubviews',v=>{
+  const item=records.find(r=>r.compact && same(r.compact.content,v));
+  if(item && !item.leaving && !item.superseded)layout(item);
+});
 watch(kind,'viewWillDisappear:',vc=>{leave(vc);},true);
 watch(kind,'viewDidDisappear:',vc=>{finish(waiting(vc));forget(record(vc));});
 watch(kind,'_handleTapOnView:',vc=>expand(record(vc)),true);
@@ -936,9 +1119,10 @@ onPrefs(()=>{
   const value=!!pref('test'), changed=value!==last;last=value;
   guard(()=>{
     if(fx && fx.preview && (fx.mode!==animation()||fx.anchored!==fromIsland()))disposeFx();
+    if(fx && fx.card)updateFade(fx);
     for(const item of records.slice()){
       if(item.leaving||item.superseded)continue;
-      if(pref('expand')===false)restoreLines(item,true);
+      if(pref('expand')===false && item.limit!=null){restoreLines(item,true);layout(item);}
       if(item.mode!==animation()||item.anchored!==fromIsland()){
         forget(item);show(item.vc,false);
       }
