@@ -1,4 +1,4 @@
-// Banner Flux 0.1.11 • Strezzy / JinSB
+// Banner Flux 0.1.12 • Strezzy / JinSB
 // SPDX-License-Identifier: GPL-3.0-only
 // Only decorates an existing, visible banner. iOS owns all notification data,
 // delivery, dismissal, gestures and navigation. The preview uses synthetic text.
@@ -34,9 +34,10 @@ function fromIsland(){
   const value=pref('island');
   return value==null || !!value;
 }
+const motionNames=['Taffy','Water Balloon','Magnets','Slinky','Ricochet','Bubble Bath','Shockwave','Whiplash'];
 function animation(){
   const value=pref('animation');
-  return value==='Soft Bounce'||value==='Glass Pill'?value:'Jelly';
+  return value==='Soft Bounce'||value==='Glass Pill'||motionNames.includes(value)?value:'Jelly';
 }
 // Both Jelly entrances use the same compression, recoil and alternating roll.
 // Only the classic banner translates down from above the screen.
@@ -315,12 +316,420 @@ function openIsland(v,f,cut,mode,content) {
   return dark;
 }
 
+// Author the eight entrances and dismissals in the same normalized time as
+// the motion studies. A pose stores time, center x/y, size, roll and opacity.
+// All effects run as finite Core Animation groups. No per-frame JS callbacks.
+const popTime=1.24, departTime=.78;
+const clamp01=t=>Math.max(0,Math.min(1,t)), mix=(a,b,t)=>a+(b-a)*t;
+const readsAt={
+  Taffy:[.36,.53], 'Water Balloon':[.34,.53], Magnets:[.38,.55], Slinky:[.45,.68],
+  Ricochet:[.51,.64], 'Bubble Bath':[.37,.57], Shockwave:[.27,.46], Whiplash:[.49,.72]
+};
+function samplePose(poses,t){
+  const i=poses.findIndex(p=>p[0]>=t);
+  if(i<=0)return poses[i<0?poses.length-1:0];
+  const a=poses[i-1], b=poses[i], fraction=(t-a[0])/(b[0]-a[0]);
+  return a.map((n,j)=>mix(n,b[j],fraction));
+}
+function posesFor(mode,f,cut,out,interrupted){
+  const [left,top,w,h]=f, cx=left+w/2, cy=top+h/2;
+  const home=cut?cut[0]+cut[2]/2:cx, startY=cut?cut[1]+cut[3]/2:-h/2-8;
+  const width=cut?cut[2]:w*.26, height=cut?cut[3]:h*.48;
+  const rest=[out?0:1,cx,cy,w,h,0,1];
+  const origin=[out?1:0,home,startY,width,height,0,out?0:1];
+  const poses=[out?(interrupted||rest):origin];
+  // Track the cutout's top midpoint through compression and rotation. A
+  // Classic banner instead enters from offscreen and rebounds below its rest.
+  function pose(t,sx,sy,drop,roll=0,alpha=1,offset=0,free=false){
+    const stretch=h+(sy-1)*Math.min(106,h);
+    const high=free?sy*Math.min(h,106):cut?Math.max(height,stretch):Math.max(4,stretch);
+    const limit=cut&&!free?Math.min((top-1)*2/w,9/high):.45;
+    const angle=Math.max(-limit,Math.min(limit,roll));
+    const pivot=cx+offset*w;
+    const x=cut&&!free?pivot-Math.sin(angle)*high/2:pivot;
+    const room=w+2*Math.max(0,left-2)-2*Math.abs(x-cx)-Math.abs(Math.sin(angle))*high;
+    const wide=Math.min(Math.max(10,room),w*sx);
+    // The ricocheting pill can leave the sensor, but its rotated top and
+    // corners need room on the screen all the way through a bank.
+    const clearance=(Math.cos(angle)*high+Math.abs(Math.sin(angle))*wide)/2+3;
+    const y=!cut?cy+drop:free?Math.max(clearance,cy+drop):top+Math.cos(angle)*high/2;
+    poses.push([t,x,y,wide,high,angle,alpha]);
+  }
+  if(!out){
+    switch(mode){
+      case 'Taffy':
+        pose(.085,.25,.86,-43,.024);pose(.17,.19,1.59,22,-.046);
+        pose(.235,.55,1.17,11,-.086);pose(.32,1.046,.66,-9,.102);
+        pose(.43,.79,1.35,12,-.085);pose(.55,1.028,.81,-6,.067);
+        pose(.67,.932,1.15,4,-.033);pose(.80,1.012,.94,-2,.018);pose(.9,.987,1.023,1,-.008);
+        break;
+      case 'Water Balloon':
+        pose(.105,.29,1.03,-34);pose(.19,.34,1.51,20);pose(.265,.72,1.2,32);
+        pose(.31,1.045,.56,24);pose(.37,.96,.94,7);pose(.43,.83,1.33,-11);
+        pose(.54,1.035,.79,9);pose(.68,.94,1.13,-5);pose(.78,1.012,.94,2);pose(.9,.994,1.02,-1);
+        break;
+      case 'Magnets':
+        pose(.07,.4,.52,-58,0,0);pose(.27,.84,.97,0,0,0);pose(.325,.98,1.12,2,0,.36);
+        pose(.36,.91,.87,-3,0,.22);pose(.415,1.035,1.13,4,0,.88);pose(.49,.963,.91,-3);
+        pose(.58,1.018,1.05,1);pose(.7,.997,.98,0);pose(.79,1,1,0);
+        break;
+      case 'Slinky':
+        pose(.06,.37,.58,-55,0,0);pose(.19,.89,1.54,18,0,0);
+        pose(.31,1,.53,-15,0,0);pose(.43,1,1.29,10,0,.27);
+        pose(.54,.98,.78,-6,0,.79);pose(.65,1,1.15,4);pose(.77,1,.94,-2);
+        pose(.89,1,1.035,1);
+        break;
+      case 'Ricochet':
+        pose(.06,.24,.41,cut?-4:-52,-.22,1,.197,true);pose(.132,.166,.83,cut?17:-24,.04,1,.393,true);
+        pose(.221,.35,.47,cut?46:18,.29,1,.055,true);pose(.313,.166,.79,cut?8:-20,-.04,1,-.393,true);
+        pose(.43,.445,.7,17,-.21,1,.115,true);pose(.521,.76,.89,3,.075,1,-.072,true);
+        pose(.605,1.032,1.15,-3,-.024);pose(.68,.954,.91,4,.018);pose(.79,1.01,1.04,-1);
+        break;
+      case 'Bubble Bath':
+        pose(.055,.34,.49,-55,0,0);pose(.29,.68,.79,6,0,0);
+        pose(.4,.875,1.19,4,.022,.47);pose(.53,1.018,.92,-5,-.026);
+        pose(.59,.956,1.17,4,.017);pose(.68,1.006,.94,-2,-.01);pose(.8,1,1.024,1);
+        break;
+      case 'Shockwave':
+        pose(.065,.33,.48,-56);pose(.15,.79,.67,-19);pose(.22,1.042,1.32,12);
+        pose(.29,.96,.76,-6);pose(.36,1.028,1.18,5);pose(.45,.981,.88,-3);
+        pose(.55,1.011,1.07,2);pose(.66,.995,.97,-1);pose(.75,1,1,0);
+        break;
+      case 'Whiplash':
+        pose(.09,.49,.64,-28,.14,1);pose(.2,.97,.94,10,.145,.22);
+        pose(.27,1,1.05,9,-.17,.12);pose(.37,.97,1.06,-8,-.082,.26);
+        pose(.46,1,.93,7,.11,.52);pose(.54,1,1.08,-5,.044,.82);pose(.645,1,.97,4,-.047);
+        pose(.73,1,1.02,-2,.018);pose(.85,1,1,0,-.006);
+        break;
+    }
+    poses.push(rest);
+  }else{
+    switch(mode){
+      case 'Taffy':
+        pose(.14,1.026,.81,9,.03);pose(.32,.56,1.26,16,-.048);
+        pose(.54,.16,1.52,8,.038);pose(.72,.105,1.12,-29,-.03);
+        pose(.89,.22,.61,-84,.012,.64);
+        break;
+      case 'Water Balloon':
+        pose(.14,1.02,1.3,7);pose(.21,.84,1.04,4,0,.78);pose(.31,.08,.13,-2,0,0);
+        break;
+      case 'Magnets':
+        pose(.1,.9,1.1,3,0,.74);pose(.26,1,.83,-7,0,0);pose(.73,.52,.51,-45,0,0);
+        break;
+      case 'Slinky':
+        pose(.13,1,1.25,13,0,.88);pose(.36,.98,.89,-8,0,.2);pose(.5,1,.64,-22,0,0);
+        pose(.78,.72,.48,-48,0,0);
+        break;
+      case 'Ricochet':
+        pose(.09,.83,1.08,7,.026);pose(.25,.36,.64,14,-.32,1,-.23,true);
+        pose(.39,.17,.86,cut?7:-19,.03,1,-.39,true);pose(.58,.32,.45,cut?46:18,.34,1,-.01,true);
+        pose(.72,.16,.76,cut?16:-14,-.045,1,.39,true);pose(.89,.19,.49,cut?-6:-34,-.26,.9,.15,true);
+        break;
+      case 'Bubble Bath':
+        pose(.095,1.022,1.09,3,-.017,.84);pose(.22,.984,.87,-3,.023,.37);
+        pose(.35,.85,.81,-6,0,0);
+        break;
+      case 'Shockwave':
+        pose(.17,.97,.9,-1);pose(.31,1.025,1.19,5);pose(.4,1,.97,0);
+        pose(.58,.73,.73,-14);pose(.74,.28,.44,-37,0,.96);pose(.88,.055,.1,-62,0,0);
+        break;
+      case 'Whiplash':
+        pose(.12,.97,1.07,3,-.06);pose(.26,1,.92,8,.16,.39);
+        pose(.46,.83,.82,-13,-.14,.15);pose(.67,.62,.71,-26,.15,.1);pose(.86,.3,.52,-55,-.06,0);
+        break;
+    }
+    poses.push(origin);
+  }
+  return poses;
+}
+
+// Companion layers share the card's clock. Keep each layer invisible outside
+// its own interval instead of scheduling separate callbacks for the particles.
+function liquid(mode,f,cut,out,part){
+  const [x,y,w,h]=f, cx=x+w/2, cy=y+h/2, unit=Math.min(w/378,1.2);
+  const origin=cut?cut[1]+cut[3]/2:-35;
+  const smooth=t=>{const q=clamp01(t);return q*q*(3-2*q);};
+  function emit(id,width,height,start,end,steps,tracks,style){
+    const ts=steps.map(q=>mix(start,end,q));
+    ts[0]=start;ts[ts.length-1]=end;
+    if(start>0)ts.unshift(0);
+    if(end<1)ts.push(1);
+    part(id,width,height,Math.min(width,height)/2,tracks.map(([path,sample])=>{
+      const values=steps.map(sample);
+      if(start>0)values.unshift(values[0]);
+      if(end<1)values.push(values[values.length-1]);
+      return [path,values,ts];
+    }),style);
+  }
+  if(mode==='Water Balloon'){
+    // A splash at the compressed edges on entry, then a full-width burst.
+    for(let i=0;i<(out?10:8);i++){
+      const a=i*2.4, dx=out?Math.sin(a)*148:Math.sign(Math.sin(a+.1))*(112+40*Math.cos(a));
+      const d=2*(3+5*(i%4)/3)*unit;
+      emit('drop',d,d,out ? .14 : .265,out?1:.725,[0,.075,.25,.45,.6,.8,1],[
+        ['position.x',q=>cx+unit*(dx+Math.cos(a)*q*64)],
+        ['position.y',q=>y+h*.57+unit*q*(Math.sin(a)*62-51+148*q)],
+        ['transform.scale',q=>Math.max(.015,1-q*q)],
+        ['opacity',q=>smooth(q/.075)*(1-smooth((q-.55)/.45))]
+      ],'shine');
+    }
+  }else if(mode==='Bubble Bath'){
+    // Interleave two rows. The bubbles farthest from the center travel in arcs.
+    for(let i=0;i<10;i++){
+      const dx=(i-4.5)*w/11.45, dy=(i%2?14:-12)*unit, d=2*(21+i*7%13)*unit;
+      const delay=i%6*.027, pop=.42+i%6*.079, end=out?pop+.11:.53;
+      const k=q=>out?clamp01(q*end*1.16):smooth((q*end-delay)/.35);
+      const spread=q=>out?smooth(q*end/.35):1-smooth((q*end-.29)/.24);
+      const size=q=>out?1-smooth((q*end-pop)/.11):smooth(k(q)/.45);
+      const steps=out?[0,.16,.35/end,pop/end,(pop+.055)/end,1]:[0,.16,.27,.4,.55,.7,.85,1];
+      emit('bubble',d,d,0,end,steps,[
+        ['position.x',q=>cx+dx*(out?1+.22*k(q):k(q))+11*unit*Math.sin(i*4+12*(out?1-q*end:q*end))*spread(q)],
+        ['position.y',q=>out?cy+dy-k(q)*(53+i%5*19)*unit:
+          mix(origin,cy+dy,k(q))+Math.sin(k(q)*Math.PI)*(13+i%4*13)*unit],
+        ['transform.scale',q=>Math.max(.015,size(q))],
+        ['opacity',q=>size(q)*spread(q)]
+      ],'shine');
+    }
+  }else if(mode==='Shockwave'){
+    const width=w*1.24, height=Math.min(width,h+111*unit);
+    for(let i=0;i<3;i++){
+      const start=out?(.7-i*.23)/1.7:.11+i*.19/1.65;
+      const end=out?(1.7-i*.23)/1.7:start+1/1.65;
+      const phase=q=>out?1-q:q;
+      emit('ring',width,height,start,end,[0,.06,.19,.35,.55,.76,.94,1],[
+        ['position.x',()=>cx],['position.y',()=>cy],
+        ['transform.scale.x',q=>mix(20*unit/width,1,smooth(phase(q)))],
+        ['transform.scale.y',q=>mix(10*unit/height,1,smooth(phase(q)))],
+        ['borderWidth',q=>1+10*(1-phase(q))],
+        ['opacity',q=>(1-phase(q))*smooth(phase(q)/.06)]
+      ],'ring');
+    }
+  }
+}
+
+// Additional silhouettes are made from blank tinted views. They never hold
+// an icon, a message or a snapshot. One noninteractive tray owns the group.
+function accents(o,mode,f,cut,rgb,out,poses){
+  const [left,top,w,h]=f, cx=left+w/2, cy=top+h/2;
+  const duration=out?departTime:popTime;
+  const tray=o.accents=box(o.root.bounds());
+  const light=rgb.map(c=>mix(c,1,.58)), deep=rgb.map(c=>mix(c,.04,.38));
+  function part(id,width,height,radius,tracks,style){
+    const v=box([0,0,width,height]), layer=v.layer();
+    layer.setCornerRadius_(radius);layer.setOpacity_(0);
+    if(style==='ring'){
+      layer.setBorderWidth_(2);layer.setBorderColor_(rgba(light,.95).CGColor());
+    }else{
+      const shine=style==='shine';
+      v.setBackgroundColor_(rgba(style==='light'?light:shine?rgb:deep,.97));
+      if(shine){
+        const r=Math.min(width,height)*.17, glint=box([width*.24,height*.16,r,r]);
+        glint.layer().setCornerRadius_(r/2);glint.setBackgroundColor_(rgba(light,.94));
+        v.addSubview_(glint);
+      }
+    }
+    tray.addSubview_(v);keys(v,id,duration,tracks);
+  }
+  // Apply a sequence of local poses to a rounded piece of the moving surface.
+  function piece(id,width,height,ts,frames,style){
+    const paths=['position.x','position.y','transform.scale.x','transform.scale.y','transform.rotation.z','opacity'];
+    part(id,width,height,Math.min(width,height)/2,paths.map((key,i)=>[key,frames.map(p=>p[i]),ts]),style);
+  }
+  if(mode==='Magnets'){
+    const ts=out?[0,.1,.26,.45,.7,.88,1]:[0,.07,.14,.23,.285,.35,.4,.49,1];
+    const gaps=out?[0,14,43,53,27,6,0]:[0,23,49,18,0,17,0,0,0];
+    const half=out?[1,.9,.67,.48,.37,.31,.26]:[.26,.36,.47,.73,.91,.855,1,1,1];
+    const alpha=out?[0,.52,1,1,.93,.55,0]:[0,1,1,1,1,1,.9,0,0];
+    for(const sign of [-1,1]){
+      const frames=ts.map((t,i)=>{
+        const [,,y,,height]=samplePose(poses,t), dx=gaps[i]*w/378+half[i]*w/4;
+        return [cx+sign*dx,y,half[i],height/h,sign*.15*Math.sin(t*17)*alpha[i],alpha[i]];
+      });
+      piece('magnet',w/2,h,ts,frames);
+    }
+    const a=out?.08:.275, stamps=[0,a,a+.04,a+.14,a+.26,1];
+    for(let i=0;i<6;i++){
+      const angle=(i+.5)*Math.PI/3;
+      const frames=[0,9,22,45,69,69].map((r,j)=>[
+        cx+r*Math.cos(angle),cy+r*Math.sin(angle),1,1,angle,[0,0,1,.72,0,0][j]
+      ]);
+      piece('spark',13,2.6,stamps,frames,'light');
+    }
+  }else if(mode==='Slinky'){
+    const ts=poses.map(p=>p[0]);
+    for(let i=0;i<5;i++){
+      const frames=poses.map(([t,x,y,width,height,,alpha])=>{
+        const flex=Math.sin(t*27+i*1.1), spread=1-alpha;
+        const row=(i-2)/5;
+        const visible=t===0||t===1?0:out?spread*clamp01((1-t)*3):spread;
+        return [x+6*spread*flex,y+height*row,width/w*(.865+.024*i),
+          (height*.25+6)/(h*.25+6),.014*flex,visible];
+      });
+      piece('spring',w,h*.25+6,ts,frames,i%2?'light':null);
+    }
+  }else if(mode==='Whiplash'){
+    // The trailing sections crest later than the leading edge. Merge their
+    // overlapping rounded ends into the real surface before revealing text.
+    const ts=Array.from({length:23},(_,i)=>i/22);
+    const wide=Math.min(w*.32,Math.max(64,h*1.13));
+    for(let i=0;i<10;i++){
+      const side=i/4.5-1;
+      const frames=ts.map(t=>{
+        const [,x,y,width,height,angle]=samplePose(poses,t);
+        const k=out?clamp01(t/.26)*clamp01((1-t)/.21):clamp01(t/.19)*clamp01((.63-t)/.3);
+        const dx=side*(w-wide)/2*width/w, phase=4.85*side-17*t;
+        const bend=(out?22:27)*k*Math.sin(phase);
+        const sweep=out?-w*.52*clamp01((t-.26)/.74):0;
+        const cy=y+dx*angle+bend;
+        // Align each section with the moving crest so the wave stays smooth.
+        const slope=angle+4.85*(out?22:27)*k*Math.cos(phase)/((w-wide)*.5);
+        return [x+dx+sweep,cut?Math.max(1+height*.46,cy):cy,
+          width/w,height/h,.66*Math.atan(slope),k];
+      });
+      piece('wave',wide,h*.95,ts,frames);
+    }
+  }else if(mode==='Ricochet'){
+    // A short afterimage follows the ricochet without moving the actual sensor.
+    const ts=poses.map(p=>p[0]);
+    if(cut){
+      // Stretch a fine tether between the moving pellet and the cutout.
+      const x=cut[0]+cut[2]/2, y=cut[1]+cut[3]/2;
+      const times=Array.from({length:33},(_,i)=>i/32);
+      piece('tether',w/2,7,times,times.map(t=>{
+        const [,px,py]=samplePose(poses,t), dx=px-x, dy=py-y;
+        const k=out?clamp01((t-.19)/.12):clamp01((.57-t)/.14);
+        return [(px+x)/2,(py+y)/2,Math.max(.01,Math.hypot(dx,dy)*2/w),1,
+          Math.atan2(dy,dx),k*Math.min(1,t*15,(1-t)*15)];
+      }));
+    }
+    for(let i=1;i<=3;i++){
+      const d=31-i*4;
+      part('trail',d,d,d/2,[
+        ['position.x',ts.map(t=>samplePose(poses,Math.max(0,t-i*.019))[1]),ts],
+        ['position.y',ts.map(t=>samplePose(poses,Math.max(0,t-i*.019))[2]),ts],
+        ['opacity',ts.map(t=>t===0||t===1?0:(.52-i*.11)*(out?clamp01((t-.16)/.18):clamp01((.55-t)/.2))),ts]
+      ],'light');
+    }
+  }else if(mode==='Taffy'){
+    // The two ends follow the stretched middle with slightly different delays.
+    const ts=poses.map(p=>p[0]);
+    for(const sign of [-1,1]){
+      const frames=ts.map(t=>{
+        const [,x,y,width,height,a]=samplePose(poses,Math.max(0,t-(sign>0?.035:.01)));
+        const dx=sign*width*.35;
+        const k=out?clamp01(t/.26)*clamp01((.82-t)/.29):clamp01(t/.2)*clamp01((.66-t)/.32);
+        const py=y+dx*a+sign*12*k*Math.sin(t*23);
+        return [x+dx,cut?Math.max(1+height*.46,py):py,width/w,height/h,a,k*.9];
+      });
+      piece('taffy',w*.29,h*.91,ts,frames);
+    }
+  }else liquid(mode,f,cut,out,part);
+  // Leave the stationary black core in front of the animated glass.
+  if(mode==='Ricochet'||mode==='Taffy')o.root.insertSubview_atIndex_(tray,0);
+  else if(cut)o.root.insertSubview_atIndex_(tray,1);
+  else o.root.addSubview_(tray);
+}
+function clearAccents(o){
+  if(o && o.accents){detach(o.accents);o.accents=null;}
+}
+
+function playMotion(o,card,content,f,cut,mode,rgb,out=false,current=null){
+  const w=f[2], h=f[3], cx=f[0]+w/2, cy=f[1]+h/2;
+  const duration=out?departTime:popTime, relative=!cut&&!out;
+  const poses=posesFor(mode,f,cut,out,current), ts=poses.map(p=>p[0]);
+  const track=(path,fn)=>[path,poses.map(fn),ts];
+  const tracks=[
+    track(relative?'transform.translation.x':'position.x',p=>relative?p[1]-cx:p[1]),
+    track(relative?'transform.translation.y':'position.y',p=>relative?p[2]-cy:p[2]),
+    track('transform.scale.x',p=>p[3]/w),track('transform.scale.y',p=>p[4]/h),
+    track('transform.rotation.z',p=>p[5]),track('opacity',p=>p[6])
+  ];
+  if(!relative){
+    const edge=Number(card.layer().cornerRadius());
+    tracks.push(track('cornerRadius',p=>mix(h/2,edge,clamp01((p[3]/w-.48)/.52))));
+  }
+  // A very early dismissal should not conjure a full-size effect or flash
+  // unread text. Continue from the current pose directly back to the source.
+  const early=out && current && (current[6]<.8 || current[3]<w*.69);
+  clearAccents(o);
+  if(early){
+    for(const [,values] of tracks){
+      const a=values[0], b=values[values.length-1];
+      ts.forEach((t,i)=>{values[i]=mix(a,b,clamp01(t/.42));});
+    }
+  }else if(o){
+    // If a decoration is unavailable, the card and text still animate.
+    try{accents(o,mode,f,cut,rgb,out,poses);}catch(_){clearAccents(o);}
+  }
+  keys(card,out?'depart':cut?'island':'classic',duration,tracks);
+  if(cut && mode==='Ricochet' && o.fade){
+    // Leave the black feather at the camera while the colored pill is loose.
+    keys(o.fade,'feather',duration,[['opacity',out?[1,0,0]:[0,0,1],out?[0,.13,1]:[0,.49,1]]]);
+  }
+  if(out){card.layer().setOpacity_(0);return;}
+  if(content){
+    const [from,to]=readsAt[mode];
+    const letters=[['opacity',[0,0,1,1],[0,from,to,1]]];
+    // Classic content rides inside the moving look. Island content sits
+    // above a separate surface, so give it a gentler version of that motion.
+    if(cut)letters.push(
+      track('transform.translation.x',p=>p[1]-cx),
+      track('transform.translation.y',p=>(p[2]-cy)*.8),
+      track('transform.scale.x',p=>Math.min(1.014,p[3]/w)),
+      track('transform.scale.y',p=>1+.34*(p[4]/h-1)),
+      track('transform.rotation.z',p=>p[5]*.72));
+    keys(content,'reveal',duration,letters);
+  }
+  return {poses,shade:cut?iris(card,f,duration,[1,1,.52,0,0],[0,.025,.068,.155,1]):null};
+}
+function liveFrame(item,b){
+  const f=location(item);
+  if(f && Math.abs(f[2]-b[2])<2)return f;
+  // UIKit may still be moving the banner into the window.
+  const inset=Number((read(item.win,'safeAreaInsets')||[])[0])||54;
+  return [(item.win.bounds()[2]-b[2])/2,inset+8,b[2],b[3]];
+}
+function startMotion(item,frame,b){
+  const {win,token,cut,look,root,mode,rgb,shell}=item;
+  const o=cut?fx:stage(win,token,true);
+  const text=cut?root:child(look,v=>instance(v,'NCNotificationSeamlessContentView'));
+  item.motionText=text;
+  const start=playMotion(o,cut?shell:look,text,frame||liveFrame(item,b),cut,mode,rgb);
+  item.poses=start.poses;item.iris=start.shade;item.openedAt=Date.now();
+}
+function finishMotion(item){
+  const {cut,token,win,shell,mode,root,platter}=item;
+  const age=item.poses?clamp01((Date.now()-item.openedAt)/(popTime*1000)):1;
+  const current=age<1?samplePose(item.poses,age):null;
+  if(current)current[0]=0;
+  endEntrance(item);
+  const sensor=cut && island(win);
+  if(cut && (!sensor || sensor.some((n,i)=>Math.abs(n-cut[i])>.5) || !fx || fx.owner!==token))return;
+  const frame=cut?shell.frame():location(item);
+  if(!rect(frame)||(!cut&&!same(shell.superview(),platter)))return;
+  const o=cut?fx:stage(win,token);
+  if(!o)return;
+  try{
+    // Only our empty glass travels beyond viewDidDisappear. All private
+    // content, the original look and user interactions remain with UIKit.
+    if(!cut){
+      shell.setAutoresizingMask_(0);o.root.addSubview_(shell);shell.setFrame_(frame);
+    }
+    playMotion(o,shell,null,frame,cut,mode,item.rgb,true,current);
+    const [from,to]=readsAt[mode], visible=clamp01((age-from)/(to-from));
+    keys(root,'leave',departTime,[['opacity',[visible,0,0],[0,.125,1]]]);
+    item.returning=true;
+    after(departTime+.02,()=>disposeFx(o));
+  }catch(_){disposeFx(o);forget(item);}
+}
+
 // JinSB can retain each unique whenGone target until the host goes away.
 // Register just one empty touch-through mount for live effects. It never
 // owns notification contents. Detach every child on replacement or teardown.
 function disposeFx(o=fx) {
   if(!o||o!==fx)return;
   fx=null;
+  clearAccents(o);
   o.batch=null;
   detach(o.root);
   if(o.preview)action(()=>previewWindow.w.setHidden_(true));
@@ -656,6 +1065,15 @@ function location(item){
   return f;
 }
 function endEntrance(item){
+  if(item.poses){
+    if(!item.cut)unkey(item.look,'classic');
+    if(item.motionText)unkey(item.motionText,'reveal');
+    item.poses=null;item.motionText=null;
+    if(fx && fx.owner===item.token){
+      if(item.cut)clearAccents(fx);
+      else disposeFx();
+    }
+  }
   unkey(item.root,'reveal');
   if(item.iris){
     unkey(item.shell,'island');
@@ -679,7 +1097,7 @@ function forget(item){
     endEntrance(item);
     if(fx && fx.owner===item.token)disposeFx();
   }
-  if(!item.returning||!item.cut)detach(item.shell);
+  if(!item.returning||(!item.cut&&!item.custom))detach(item.shell);
   for(const k of ['leave','replaced','reveal'])unkey(item.root,k);
   for(const k of ['translation.y','scale.x','scale.y','rotation.z'])unkey(item.look,k);
   for(const v of item.hidden)action(()=>v.setHidden_(false));
@@ -854,6 +1272,7 @@ function show(vc,early){
   // A half-laid-out thumbnail isn't a reason to commit to a stock entrance.
   if(cut && !frame && animateNow && p)return;
   if(!frame)item.cut=null;
+  item.custom=motionNames.includes(mode) && (!anchored||!!frame);
   for(const older of records.slice()){
     if(!read(older.look,'window'))forget(older);
     else if(!older.superseded){
@@ -872,11 +1291,14 @@ function show(vc,early){
     item.rgb=accent(id);
     background(item,frame);
     positionCompact(item);
-    if(frame && animateNow){
-      item.openedAt=Date.now();
-      item.iris=openIsland(item.shell,frame,cut,mode,root);
+    if((frame||item.custom) && animateNow){
+      if(item.custom)startMotion(item,frame,b);
+      else{
+        item.openedAt=Date.now();
+        item.iris=openIsland(item.shell,frame,cut,mode,root);
+      }
       const token=item.token;
-      after(entrances[mode].duration+.02,()=>guard(()=>{
+      after((item.custom?popTime:entrances[mode].duration)+.02,()=>guard(()=>{
         const live=records.find(r=>r.token===token);
         if(!live||live.leaving||live.superseded)return;
         endEntrance(live);layout(live);
@@ -900,6 +1322,7 @@ function leave(vc){
   if(item.superseded)return;
   const {win,look,root,mode,token,shell}=item;
   if(!same(read(look,'window'),win)||asleep()||look.isHidden())return;
+  if(item.custom){finishMotion(item);return;}
   // When interrupted, retract from the actual presentation, not the full
   // model size behind it. Only read our own layers.
   const surface=item.iris && read(shell.layer(),'presentationLayer');
@@ -1001,6 +1424,7 @@ function preview(){
     const mode=animation(), anchored=fromIsland(), sample=colors[cursor], rgb=sample.slice(2);
     o.mode=mode;o.anchored=anchored;
     const cut=anchored?island(host):null;
+    const custom=motionNames.includes(mode) && (!anchored||!!cut);
     const width=host.bounds()[2], w=Math.min(width-24,420);
     const body=[(width-w)/2,cut?cut[1]+cut[3]+10:62,w,74];
     const rows=cut && compactRows(body[0],w,cut);
@@ -1039,18 +1463,28 @@ function preview(){
       updateFade(o,card,cut);
       core(o.root,cut);
       o.root.addSubview_(lines);
+    }
+    if(custom){
+      playMotion(o,card,lines,frame,cut,mode,rgb);
+      after(popTime+.02,()=>{if(fx===o)clearAccents(o);});
+    }else if(cut){
       openIsland(card,frame,cut,mode,lines);
     }else if(!anchored)animate(card,mode);
     else keys(card,'arrive',.22,[['opacity',[0,1]]]);
     if(mode==='Glass Pill')prepare(o,frame,radius,rgb);
     previewWindow.w.setHidden_(false);cursor=(cursor+1)%colors.length;
-    after((anchored||mode==='Glass Pill')?2.35:3,()=>{
+    after((anchored||custom||mode==='Glass Pill')?2.35:3,()=>{
       if(fx!==o||!enabled)return;
       try{
         if(asleep()){disposeFx(o);return;}
         const exit=cut && island(host);
         if(cut && !exit){disposeFx(o);return;}
-        if(mode==='Glass Pill' && o.batch && o.batch.pieces){
+        if(custom){
+          keys(lines,'letters',departTime,[['opacity',[1,0,0],[0,.125,1]]]);
+          lines.layer().setOpacity_(0);
+          playMotion(o,card,null,frame,cut,mode,rgb,true);
+          after(departTime+.02,()=>disposeFx(o));
+        }else if(mode==='Glass Pill' && o.batch && o.batch.pieces){
           const tray=box(frame);o.root.insertSubview_atIndex_(tray,0);
           if(!scatter(tray,o.batch)){disposeFx(o);return;}
           detach(lines);detach(card);after(1.72,()=>disposeFx(o));

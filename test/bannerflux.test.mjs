@@ -12,6 +12,8 @@ const pkg = feed.packages.find(p => p.id === 'io.github.strezzy.bannerflux');
 const script = process.env.BANNER_FLUX_SOURCE ? readFileSync(process.env.BANNER_FLUX_SOURCE, 'utf8') : pkg.script;
 const effects = ['Soft Bounce', 'Glass Pill', 'Jelly'];
 const combinations = [false,true].flatMap(island => effects.map(animation => ({island, animation})));
+const newEffects = ['Taffy','Water Balloon','Magnets','Slinky','Ricochet','Bubble Bath','Shockwave','Whiplash'];
+const newCombinations = [false,true].flatMap(island => newEffects.map(animation => ({island, animation})));
 const glassModes = combinations.filter(c => c.animation === 'Glass Pill');
 const controller = 'NCNotificationShortLookViewController';
 const bridge = {
@@ -128,7 +130,7 @@ export function phone({width = 402, height = 874, cut = [138,11,126,37],
     removeAnimationForKey_(key) { this.animations.delete(key); }
   }
   Object.assign(View.prototype, bridge);
-  for (const key of ('frame hidden alpha opacity opaque shadowOpacity borderWidth cornerRadius cornerConfiguration backgroundColor backgroundHidden ' +
+  for (const key of ('frame hidden alpha opacity opaque shadowOpacity borderWidth borderColor cornerRadius cornerConfiguration backgroundColor backgroundHidden ' +
     'clipsToBounds transform userInteractionEnabled autoresizingMask overrideUserInterfaceStyle text textColor textAlignment font image ' +
     'adjustsFontSizeToFitWidth minimumScaleFactor effectiveUserInterfaceLayoutDirection ' +
     'windowLevel fillColor strokeColor path lineWidth numberOfLines maximumNumberOfSecondaryTextLines').split(' ')) {
@@ -334,7 +336,7 @@ test('the presentation switch and animation picker default to Dynamic Island and
   assert.match(presentation.title, /Classic Notification.*Dynamic Island/);
   assert.equal(presentation.default, true);
   assert.equal(effect.kind, 'choice');
-  assert.deepEqual(effect.options, effects);
+  assert.deepEqual(effect.options, [...effects,...newEffects]);
   assert.equal(effect.default, 'Jelly');
   const fade = pkg.prefs.find(p => p.key === 'fadeIsland');
   assert.equal(fade.kind,'switch');
@@ -1408,5 +1410,365 @@ test('a collapsed icon or late attachment releases compact layout before the nex
     if (incoming) incoming.removeFromSuperview();
     else b.icon.setFrame_(b.original.get(b.icon).frame);
     b.hide();restored(b);idle(p);
+  }
+});
+
+// The eight additional effects animate a shell and its text separately.
+const openingKey = island => island ? 'island' : 'classic';
+function singleGroup(p,key,duration) {
+  const entries=motion(p,key);
+  assert.equal(entries.length,1,key);
+  const [entry]=entries;
+  close(entry.animation.duration,duration);
+  for (const t of entry.animation.tracks) {
+    close(t.duration,duration);
+    assert.ok(t.values.length>=2 && t.values.every(Number.isFinite), t.path);
+    if (t.times) {
+      assert.equal(t.times.length,t.values.length,t.path);
+      close(t.times[0],0);
+      close(t.times.at(-1),1);
+      assert.ok(t.times.every((n,i)=>!i || n>t.times[i-1]),t.path);
+    }
+    if (t.path==='opacity') assert.ok(t.values.every(n=>n>=0 && n<=1));
+    if (t.path.startsWith('transform.scale')) assert.ok(t.values.every(n=>n>=0));
+  }
+  return entry;
+}
+function checkArrival(p,{island,animation}) {
+  const entry=singleGroup(p,openingKey(island),1.24);
+  const reveal=singleGroup(p,'reveal',1.24);
+  assert.equal(entry.at,reveal.at);
+  assert.equal(motion(p,openingKey(!island)).length,0);
+  const fade=track(reveal,'opacity');
+  close(fade.values[0],0);
+  close(fade.values.at(-1),1);
+  const sx=track(entry,'transform.scale.x'), sy=track(entry,'transform.scale.y');
+  close(sx.values.at(-1),1);
+  close(sy.values.at(-1),1);
+  if (island) {
+    const [x,y,w,h]=entry.layer.view.frame();
+    const px=track(entry,'position.x'), py=track(entry,'position.y');
+    const roll=track(entry,'transform.rotation.z');
+    assert.deepEqual([x,y,w,h],[12,11,378,82]);
+    close(px.values[0],201);
+    close(py.values[0],29.5);
+    close(sx.values[0]*w,126);
+    close(sy.values[0]*h,37);
+    close(px.values.at(-1),x+w/2);
+    close(py.values.at(-1),y+h/2);
+    close(roll.values.at(-1),0);
+    close(track(entry,'cornerRadius').values.at(-1),entry.layer.cornerRadius());
+    close(track(entry,'opacity').values.at(-1),1);
+    if (animation!=='Ricochet') {
+      for (let i=0;i<py.values.length;i++) {
+        const top=py.values[i]-Math.cos(roll.values[i])*sy.values[i]*h/2;
+        assert.ok(Math.abs(top-y)<.5,animation+' anchor at frame '+i);
+      }
+    }
+  } else {
+    const dy=track(entry,'transform.translation.y');
+    assert.ok(dy.values[0]<0);
+    close(dy.values.at(-1),0);
+    close(track(entry,'transform.translation.x').values.at(-1),0);
+  }
+  assert.equal(fades(p).length,Number(island));
+}
+
+for (const settings of newCombinations) {
+  const {island,animation}=settings, key=openingKey(island);
+  test(animation+' in '+(island?'Dynamic Island':'Classic')+' matches live and preview from arrival to dismissal',()=>{
+    const live=phone(settings), preview=phone(settings);
+    const b=live.banner({frame:[12,62,378,74],lines:1});
+    b.show();
+    preview.change({test:true});
+    for (const p of [live,preview]) {
+      checkArrival(p,settings);
+      p.tick(1.3);
+      assert.equal(motion(p,'depart').length,0);
+      assert.equal(shards(p).length,0);
+    }
+    oneBanner(live,b);
+    assert.equal(b.body.textAlignment(),island ? 1 : b.original.get(b.body).textAlignment);
+    assert.equal(walk(live.win).filter(v=>v.name.endsWith('Label')).length,3);
+    const labels=walk(preview.windows[1]).filter(v=>v.name==='UILabel');
+    assert.ok(labels.some(l=>l.text().includes(animation)));
+    preview.tick(1.04);
+    assert.equal(motion(preview,'depart').length,0);
+    preview.tick(.01);
+    live.tick(1.05);
+    b.hide();
+    restored(b);
+    const leaving=motion(live,'leave');
+    assert.equal(leaving.length,1);
+    close(track(leaving[0],'opacity').values.at(-1),0);
+    for (const p of [live,preview]) {
+      const departure=singleGroup(p,'depart',.78);
+      close(departure.at,2.35);
+      assert.ok(departure.layer.view.window());
+      close(track(departure,'opacity').values.at(-1),0);
+      if (island) {
+        close(track(departure,'position.x').values.at(-1),201);
+        close(track(departure,'position.y').values.at(-1),29.5);
+        close(track(departure,'transform.scale.x').values.at(-1)*378,126);
+        close(track(departure,'transform.scale.y').values.at(-1)*82,37);
+      } else {
+        assert.ok(track(departure,'position.y').values.at(-1)<0);
+      }
+      p.tick(.82);
+      assert.equal(walk(p.win).length,1);
+      assert.equal(fades(p).length,0);
+      assert.equal(p.windows.filter(w=>!w.isHidden()).length,1);
+      idle(p);
+    }
+    for (const name of [key,'reveal','depart'])
+      assert.deepEqual(motion(live,name).map(tracksOf),motion(preview,name).map(tracksOf),name);
+  });
+}
+
+test('the eight effects have distinct entrance and exit keyframes in each presentation',()=>{
+  for (const island of [false,true]) {
+    const arrivals=new Set(), exits=new Set();
+    for (const animation of newEffects) {
+      const p=phone({island,animation}), b=p.banner({lines:1});
+      b.show();p.tick(1.4);b.hide();
+      arrivals.add(JSON.stringify(tracksOf(motion(p,openingKey(island))[0])));
+      exits.add(JSON.stringify(tracksOf(motion(p,'depart')[0])));
+      idle(p);
+    }
+    assert.equal(arrivals.size,newEffects.length);
+    assert.equal(exits.size,newEffects.length);
+  }
+});
+
+test('swiping before and during the reveal continues from the current pose and text opacity',()=>{
+  for (const settings of newCombinations) for (const time of [.18,.62]) {
+    const p=phone(settings), b=p.banner({frame:[12,62,378,74],lines:1});
+    b.show();p.tick(time);
+    const [arrival]=motion(p,openingKey(settings.island));
+    const at=path=>sampleTrack(track(arrival,path),time);
+    const visible=sampleTrack(track(motion(p,'reveal')[0],'opacity'),time);
+    b.hide();
+    const [departure]=motion(p,'depart');
+    const first=path=>track(departure,path).values[0];
+    for (const path of ['transform.scale.x','transform.scale.y','transform.rotation.z','opacity'])
+      close(first(path),at(path));
+    // Classic starts with local translations and exits in window coordinates.
+    close(first('position.x'),settings.island ? at('position.x') : 201+at('transform.translation.x'));
+    close(first('position.y'),settings.island ? at('position.y') : 99+at('transform.translation.y'));
+    close(track(motion(p,'leave')[0],'opacity').values[0],visible);
+    restored(b);
+    idle(p);
+  }
+});
+
+test('new Island effects without a cutout leave native motion alone',()=>{
+  for (const animation of newEffects) {
+    const p=phone({animation,island:true,cut:null}), b=p.banner();
+    b.show();p.tick(1.4);b.hide();
+    restored(b);
+    idle(p);
+    p.change({test:true});
+    assert.equal(p.windows[1].isHidden(),false);
+    idle(p);
+    for (const name of ['classic','island','reveal','depart','leave']) assert.equal(motion(p,name).length,0);
+  }
+});
+
+test('new effects wait for a measured layout and never replay a completed arrival',()=>{
+  for (const settings of newCombinations) {
+    const p=phone(settings), b=p.banner(), key=openingKey(settings.island);
+    b.platter.setFrame_([0,0,0,0]);
+    b.fire('viewWillAppear:',true);
+    b.fire('viewIsAppearing:',true);
+    assert.equal(motion(p,key).length,0);
+    p.tick(.06);
+    b.platter.setFrame_(b.look.bounds());
+    b.fire('viewDidLayoutSubviews');
+    assert.equal(motion(p,key).length,1);
+    b.fire('viewDidAppear:',true);
+    b.fire('viewDidLayoutSubviews');
+    p.tick(1.4);
+    b.hide();
+    restored(b);
+    idle(p);
+    const late=p.banner();
+    late.fire('viewDidAppear:',true);
+    late.fire('viewDidLayoutSubviews');
+    assert.equal(motion(p,key).length,1);
+    late.hide();restored(late);idle(p);
+  }
+});
+
+test('all new effects retain tap-to-expand and open the original notification on the next tap',()=>{
+  for (const settings of newCombinations) {
+    const p=phone(settings), b=p.banner({reentrant:true});
+    b.show();p.tick(.65);
+    b.fire('_handleTapOnView:',b.look);
+    assert.equal(taps(b).length,0);
+    assert.ok(b.look.maximumNumberOfSecondaryTextLines()>=6);
+    if (settings.island) assert.equal(motion(p)[0].layer.view.frame()[3],167);
+    b.fire('_handleTapOnView:',b.look);
+    assert.equal(taps(b).length,1);
+    assert.ok(taps(b)[0].args[0]===b.look);
+    p.tick(.8);
+    assert.equal(motion(p,openingKey(settings.island)).length,1);
+    b.hide();restored(b);idle(p);
+  }
+});
+
+test('lock clears each new effect during a live entry, exit or preview',()=>{
+  for (const settings of newCombinations) for (const phase of ['entry','exit','preview']) {
+    const p=phone(settings), b=phase==='preview'?null:p.banner();
+    if (b) b.show();
+    else p.change({test:true});
+    if (phase==='exit') { p.tick(1.4); b.hide(); }
+    p.tick(.18);
+    p.lock(true);
+    if (b) restored(b);
+    if (phase==='entry') b.hide();
+    assert.equal(walk(p.win).length,1);
+    assert.equal(p.windows.filter(w=>!w.isHidden()).length,1);
+    const n=p.animations.length;
+    idle(p);
+    assert.equal(p.animations.length,n);
+  }
+});
+
+test('switching effects and replacing an interrupted preview invalidate its old timers',()=>{
+  for (const settings of newCombinations) {
+    const p=phone(settings);
+    p.change({test:true});p.tick(.14);
+    p.change({animation:'Jelly'});
+    assert.ok(p.windows[1].isHidden());
+    p.change({...settings,test:false});
+    p.tick(.2);
+    const b=p.banner();
+    b.show();
+    assert.ok(p.windows[1].isHidden());
+    p.tick(3.5);
+    assert.equal(motion(p,'depart').length,0);
+    oneBanner(p,b);
+    p.change({island:!settings.island});
+    assert.equal(motion(p,openingKey(!settings.island)).length,0);
+    p.toggle(false);
+    restored(b);
+    b.hide();idle(p);
+  }
+});
+
+test('repeated test switches replace the current preview even during its departure',()=>{
+  for (const settings of newCombinations) {
+    const p=phone(settings);
+    p.change({test:true});p.tick(.75);
+    p.change({test:false});p.tick(1.61);
+    assert.equal(motion(p,'depart').length,0);
+    assert.equal(p.windows[1].isHidden(),false);
+    p.tick(.8);
+    assert.equal(motion(p,'depart').length,1);
+    p.change({test:true});p.tick(.9);
+    assert.equal(p.windows.length,2);
+    assert.equal(p.windows[1].isHidden(),false);
+    assert.equal(motion(p,openingKey(settings.island)).length,3);
+    idle(p);
+    assert.equal(motion(p,'depart').length,2);
+    assert.equal(p.windows[1].root.children.length,0);
+  }
+});
+
+test('interrupted swipes, cancellation and successive banners leave no temporary views',()=>{
+  for (const settings of newCombinations) {
+    const p=phone(settings);
+    const b=p.banner();
+    b.show();p.tick(.42);
+    b.fire('viewWillDisappear:',true);
+    p.tick(.08);
+    b.fire('viewDidAppear:',true);
+    p.tick(1.35);
+    oneBanner(p,b);
+    assert.equal(motion(p,openingKey(settings.island)).length,1);
+    b.hide();
+    restored(b);
+    for (let i=0;i<12;i++) {
+      const first=p.banner();
+      first.show();p.tick(.05);
+      const replacement=p.banner({app:'com.apple.mobilemail'});
+      replacement.show();
+      first.hide();
+      restored(first);
+      p.tick(.13);
+      replacement.hide();
+      restored(replacement);
+    }
+    idle(p);
+    assert.equal(p.windows.length,1);
+    assert.ok(p.gone.length<=2);
+    assert.equal(motion(p,openingKey(settings.island)).length,25);
+  }
+});
+
+test('extra pieces are synchronized, have bounds, and disappear between the two phases',()=>{
+  const parts={
+    Taffy:{taffy:2}, 'Water Balloon':{drop:[8,10]}, Magnets:{magnet:2,spark:6},
+    Slinky:{spring:5}, Ricochet:{trail:3}, 'Bubble Bath':{bubble:10},
+    Shockwave:{ring:3}, Whiplash:{wave:10}
+  };
+  for (const settings of newCombinations) for(const preview of [false,true]) {
+    const p=phone(settings), b=preview?null:p.banner({frame:[12,62,378,74],lines:1});
+    if(b)b.show();else p.change({test:true});
+    for(const out of [false,true]){
+      const duration=out?.78:1.24;
+      const main=motion(p,out?'depart':openingKey(settings.island))[0];
+      const pieces=[];
+      const expected={...parts[settings.animation]};
+      if(settings.animation==='Ricochet' && settings.island)expected.tether=1;
+      for(const [name,count] of Object.entries(expected)){
+        const groups=motion(p,name).filter(n=>n.at===main.at);
+        assert.equal(groups.length,Array.isArray(count)?count[Number(out)]:count,name);
+        for (const {layer,animation:a} of groups) {
+          pieces.push(layer.view);
+          assert.ok(layer.view.window());
+          assert.equal(layer.view.userInteractionEnabled(),false);
+          assert.ok(layer.view.bounds().slice(2).every(n=>Number.isFinite(n) && n>0));
+          assert.equal(a.duration,duration);
+          const opacity=a.tracks.find(t=>t.path==='opacity').values;
+          assert.equal(opacity[0],0);
+          assert.equal(opacity.at(-1),0);
+          assert.ok(Math.max(...opacity)>.1);
+          for (const t of a.tracks){
+            assert.equal(t.duration,duration);
+            assert.equal(t.times.length,t.values.length);
+            assert.ok(t.values.every(Number.isFinite));
+            assert.ok(t.times.every((n,i)=>!i || n>t.times[i-1]));
+            assert.equal(t.times[0],0);
+            assert.equal(t.times.at(-1),1);
+          }
+        }
+      }
+      assert.ok(pieces.length<=10);
+      p.tick(duration+.03);
+      assert.ok(pieces.every(v=>!v.window()));
+      if(!out){p.tick(1.08);if(b)b.hide();}
+    }
+    idle(p);
+  }
+});
+
+test('the new Island shells stay on screen at 120 Hz for compact and taller notifications',()=>{
+  for(const width of [375,393,402,430]) for (const animation of newEffects) for (const lines of [1,2]) {
+    const cut=[(width-126)/2,11,126,37];
+    const p=phone({animation,width,cut}), b=p.banner({lines});
+    b.show();p.tick(1.5);b.hide();
+    for(const entry of [motion(p)[0],motion(p,'depart')[0]]){
+      const [,,w,h]=entry.layer.view.frame();
+      for(let i=0;i/120<entry.animation.duration;i++){
+        const value=key=>sampleTrack(track(entry,key),i/120);
+        const x=value('position.x'),y=value('position.y');
+        const a=Math.abs(value('transform.rotation.z')),sx=value('transform.scale.x'),sy=value('transform.scale.y');
+        const dx=(Math.cos(a)*w*sx+Math.sin(a)*h*sy)/2;
+        const dy=(Math.cos(a)*h*sy+Math.sin(a)*w*sx)/2;
+        assert.ok(x>=dx && x+dx<=width && y>=dy, [animation,width,entry.key,i,x-dx,width-x-dx,y-dy].join(' '));
+      }
+    }
+    idle(p);
   }
 });
