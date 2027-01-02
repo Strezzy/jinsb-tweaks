@@ -108,6 +108,125 @@ const art={
  bolt:path('M55 2 H90 L57 40 H86 L24 98 L40 56 H11Z',milk,'none')
 };
 const svg=(s,w=100,h=100,W=104,H=104)=>'<svg xmlns="http://www.w3.org/2000/svg" width="'+W+'" height="'+H+'" viewBox="0 0 '+w+' '+h+'" stroke-linejoin="round" stroke-linecap="round">'+s+'</svg>';
+// The second trio has its own silhouettes, props and expressions. Each
+// portrait is drawn in the same registration space as the original trio.
+const newcomers=['luna','rin','kiko'];
+function headpiece(n){
+  if(n==='luna')return path('M26 47 Q1 10 16 3 Q32 -4 43 38 L55 37 Q67 -5 84 4 Q96 10 73 47Z','#fff6fe',ink,3.6)
+    +path('M31 35 Q9 4 22 11 Q29 15 37 36 M63 34 Q79 1 83 13 Q82 21 72 34','#f69ccc','none')
+    +path('M20 9 L16 14 M80 9 L84 11','none',milk,2.2);
+  if(n==='rin')return both(path('M39 22 Q22 3 2 4 Q11 11 9 23 Q14 19 22 32 L17 43 L39 45Z','#392259','#bf8bff',2.3)
+    +path('M31 22 Q22 12 10 9 Q14 14 14 19 Q22 18 24 28 M20 12 Q25 16 28 27','#f45698','none')
+    +path('M14 10 Q22 14 24 21','none',ink,2));
+  return both(path('M15 41 Q-3 17 9 7 Q22 -2 43 22L41 39Z','#f56435',ink,3.5)
+    +path('M12 35 Q4 15 12 11 Q20 5 36 22L31 36','#ffefd3','none')
+    +path('M16 34 Q7 11 19 16 Q28 19 30 30','#552233','none'));
+}
+function lunar(){
+  const lilac='#ba99ed', hair='#fff2ff', vivid='#9159cc';
+  return both(path('M27 52 Q1 49 7 77 Q9 89 2 91 Q19 102 33 87Z',lilac,ink,3.3)
+    +path('M15 60 Q8 68 12 84 L17 78 Q13 88 8 91 Q23 90 22 68Z',hair,'none')
+    +spot(14,58,10,11,hair,ink,3))
+    +path('M23 98Q25 79 50 81Q76 79 78 98Z',vivid,ink,3)
+    +path('M37 92 C-2 90 5 28 38 27 Q81 15 89 56 Q93 94 52 92Z','#e5c5fa',ink,3.4)
+    +path('M18 63 Q20 42 50 44 Q88 38 82 69 C81 97 17 97 18 63Z',skin,ink,2.3)
+    +both(spot(23,74,5.1,3.1,'#ff97ac'))
+    +path('M15 78 C1 51 18 26 43 26 Q76 19 88 50 Q91 60 82 78 L76 55 Q64 55 59 46 L63 56 Q45 57 42 43 Q38 51 30 56 L31 48 Q26 54 21 55Z',hair,ink,3)
+    +path('M17 61 Q16 42 38 38 L30 43 Q24 44 19 57 M48 42 Q53 47 61 49 L57 51 M62 33 L81 44 L84 53 L73 47',lilac,'none')
+    +path('M31 37 L41 33 L53 34 M67 37L74 40','none','#fff',4)
+    +both(path('M28 90 L49 93 L36 98Z','#ffe99c',ink,2.6))
+    +star(50,94,.62,'#fff796')+at(76,42,1.2,star5(0,0,10,'#ffe16a',ink,2),10)
+    +path('M24 51L17 43 M29 47L23 39','none','#eb6da4',3);
+}
+function night(){
+  return both(path('M18 39 Q3 60 16 77 L3 85 L19 86 L11 93 Q38 93 39 77Z','#6e3fb9',ink,3.5))
+    +path('M29 98 L17 83 L32 86 L50 82 L82 82 L73 98Z','#a82864',ink,3)
+    +path('M18 67 Q1 22 50 17 C94 15 101 74 73 88 L27 91Z','#58398f',ink,3)
+    +path('M15 57 Q42 24 85 53 C92 102 11 99 15 57Z','#ffe5ee',ink,2.7)
+    +both(spot(24,71,5,2.9,'#ff9fbf')+path('M12 51 L3 55 L20 74Z','#ffcdde',ink,2.8))
+    +path('M15 78 Q2 62 14 34 Q24 14 45 17 L51 10 L57 15 Q90 12 90 54 L84 77 L77 48 Q72 50 62 46 L67 39 Q61 46 47 57 L49 43 L40 50 L38 43 L24 51 L21 46Z','#4a2a78',ink,3.1)
+    +path('M16 46 Q21 20 43 21 L36 28 L41 26 L30 38 L26 33 M49 23 L62 21 L49 42 L51 30 L44 34 M68 23 L82 34 L74 33 L75 37 L67 32Z','#ab81fa','none')
+    +path('M55 47 Q74 17 58 18 L65 19 Q70 29 55 47 M79 54 L86 43 L83 66Z','#ff6090','none')
+    +path('M21 33L30 30M51 26L55 25','none','#f6d6ff',3)
+    +at(77,41,1,path('M-12 -8 L1 -4 L12 -8 L9 0 L11 7 L0 5 L-11 7 L-9 0Z','#e83269',ink,3)+spot(0,0,4,4,'#ffcb51',ink,2),16)
+    +path('M34 89 L50 94 L66 89 L62 98 L38 98Z','#381d54',ink,2)
+    +path('M44 93 L50 89 L56 93 L50 99Z','#ff4b77',ink,1.6);
+}
+function bamboo(){
+  return path('M23 97 Q-1 86 8 48 Q13 17 47 15 Q88 11 94 51 Q102 84 76 97Z','#cd4623',ink,3)
+    +path('M8 53 Q8 22 41 17 L35 10 L51 15 L54 9 L63 17 Q94 23 92 54 Q86 75 50 75 Q21 76 8 53Z','#ff813c',ink,3)
+    +both(path('M9 49 Q12 30 30 28 Q38 28 43 41 L24 60 L6 65 L11 58 L5 59Z','#fff3cc','none')
+       +path('M18 43 Q23 34 35 37 Q36 46 19 54Z','#672531','none')
+       +spot(32,29,6,3.6,'#fff6dc'))
+    +path('M40 41 Q50 33 60 41 L56 54 L42 54Z','#ffecc1','none')
+    +path('M44 42 Q50 39 56 42 Q54 47 50 47 Q45 46 44 42',ink)
+    +path('M15 64 Q15 43 51 46 Q86 43 85 65 Q85 91 51 91 Q15 91 15 64Z','#723137',ink,3.2)
+    +path('M19 66 Q34 62 38 52 Q42 57 59 57 L56 51 Q68 59 81 63 C83 100 16 98 19 66Z',skin,ink,2.1)
+    +both(spot(24,76,5,3,'#ff9692'))
+    +path('M20 84 Q44 94 77 84 L79 94 Q61 103 21 96Z','#4eda9c',ink,2.7)
+    +path('M31 92L39 94 M45 95 L52 95','none','#ffefa3',3.6)
+    +at(68,23,1,path('M0 3 Q-15 -2 -12 -13 Q3 -9 0 3 Q3 -11 17 -10 Q14 2 0 3Z','#82ef70',ink,2.7),-7);
+}
+function star5(x,y,r,c,s='none',w=1){
+  return at(x,y,r/10,path('M0 -10 L3 -4 L10 -3 L5 2 L6 9 L0 6 L-6 9 L-5 2 L-10 -3 L-3 -4Z',c,s,w));
+}
+function expression(n,state){
+  const bat=n==='rin', panda=n==='kiko', y=panda?70:bat?61:65, x=panda?33:32, y0=bat?76:panda?80:78;
+  const [iris,shine]=bat?['#d31c5d','#ff8257']:panda?['#047971','#70f871']:['#8155bd','#57e8ff'];
+  const power=state==='charged', wink=state==='blink', tired=state==='low';
+  function eye(left){
+    let form;
+    if(tired)form=path('M-8 -1 Q0 5 8 -1','none',ink,3.6);
+    else if(wink&&(!bat||left))form=path(panda?'M-8 -1 Q0 4 8 0':'M-10 1 Q0 -9 9 1 Q0 -2 -10 1',ink,ink,2.9);
+    else form=spot(0,0,10.3,10.5,milk)
+      +spot(.3,0,8.8,10.3,ink)+spot(.6,2,7.3,7.8,iris)+spot(.8,4.1,6.1,5,shine)+spot(0,-.5,4.5,6.6,ink)
+      +path(bat?'M-10 1 L-15 -13 L-10 -10 L-12 -14 Q1 -10 9 -6 Q-4 -9 -10 1':'M-10 1 L-14 -8 L-9 -6 L-11 -11 L-6 -9 Q3 -14 9 -5 Q-5 -10 -10 1',ink,ink,1.3)
+      +(power?(panda?heart(0,-1,.77,'#ff8dad',ink,1.2):bat?path('M0 -8 L5 -1 L0 7 L-5 -1Z','#ffe95e','none'):star5(0,-.8,7.5,'#fff491')):spot(-3.3,-4,3.1,3.3,milk))
+      +spot(3.2,4.4,1.7,1.6,milk);
+    return at(left?x:100-x,y,panda?.78:1,left?form:'<g transform="scale(-1 1)">'+form+'</g>');
+  }
+  let lips=path('M-4 0Q0 5 4 0','none',ink,2.8);
+  if(tired)lips=spot(0,0,2.9,3.4,'#d05269',ink,1.4);
+  else if(power||bat||wink&&!panda)lips=path('M-6 -2 Q1 0 6 -2 Q4 5 0 5 Q-5 5 -6 -2Z','#ed668d',ink,2)
+      +(bat?path('M-5 -2 L0 -2 L-3 2Z',milk,'none'):'');
+  else if(panda)lips=path('M-5 0Q-3 4 0 1 Q3 4 5 0','none',ink,2.4);
+  return eye(true)+eye(false)+at(50,y0,panda?.82:1,lips)
+    +(tired?at(74,y-4,.72,path('M-6 -6 H6 L-6 6 H6','none',ink,6)+path('M-6 -6 H6 L-6 6 H6','none','#ddf6ff',2.6),9):'');
+}
+const charms={
+  moon:path('M76 10 C6 1 -4 85 52 92 Q80 96 95 67 C43 79 33 31 76 10Z','#ffd558',ink,6)+path('M36 25 Q17 41 24 58','none',milk,5)+star(78,39,1.68,'#fff899'),
+  bat:both(path('M46 47 Q20 19 2 38 Q14 48 11 66 Q29 59 38 76Z','#ff4384','#ffb2e2',4))+
+    path('M27 48 L31 16 L48 31 L68 17 L74 51 Q77 84 51 84 Q24 81 27 48Z','#5e3198','#e3b4ff',4)+both(spot(40,54,5,8,'#fff195')),
+  tail:path('M31 98 Q-3 63 25 25 C45 -5 93 8 91 36 C90 63 50 43 53 76 L61 94Z','#ee6226',ink,5)
+    +path('M60 14 Q75 24 66 49 Q90 53 89 34 Q87 14 60 14Z M34 21 Q54 24 52 55 L42 73 Q39 48 20 44Z M19 61 Q39 67 45 93 L33 95 Q20 80 19 61Z','#ffdc88','none')
+};
+const meters={
+  stars:Array.from({length:5},(_,i)=>star5(10+21*i,10,10,milk)).join(''),
+  rubies:Array.from({length:5},(_,i)=>at(10+21*i,10,1,path('M0 -10 L9 0 L0 10 L-9 0Z',milk,'none'))).join(''),
+  leaves:Array.from({length:5},(_,i)=>at(10+21*i,10,1,path('M-9 9 Q-10 -9 9 -9 Q9 9 -9 9',milk,'none'))).join('')
+};
+async function extraPortraits(output,panels){
+  async function layer(key,markup,size=88,palette=16,meter=false) {
+    const source=svg(markup,meter?104:100,meter?20:100,size,meter?20:size);
+    fs.writeFileSync(dir+'/'+key+'.svg',source);
+    const b=await sharp(Buffer.from(source)).png({palette:true,colours:palette,dither:0,effort:10,compressionLevel:9}).toBuffer();
+    fs.writeFileSync(dir+'/'+key+'.png',b);
+    output[key]=b.toString('base64');
+  }
+  for(const n of newcomers){
+    const cap=headpiece(n), head=({luna:lunar,rin:night,kiko:bamboo})[n]();
+    await layer(n+'Head',head,82,128);
+    await layer(n+'Ears',cap);
+    for(const state of ['open','blink','charged','low']){
+      const expr=expression(n,state);
+      await layer(n+state,expr);
+      panels.push(at(100*(panels.length%4),100*Math.floor(panels.length/4),1,cap+head+expr));
+    }
+  }
+  for (const [key,shape] of Object.entries(charms)) await layer(key,shape,36);
+  for (const [key,shape] of Object.entries(meters)) await layer(key,shape,104,16,true);
+}
+
 async function main(){
   const output={}, panels=[];
   async function png(name,s,w=100,h=100,W=96,H=96){
@@ -130,8 +249,9 @@ async function main(){
     else if(key==='blades')await png(key,s,103,14,206,28);
     else await png(key,s,100,100,44,44);
   }
+  await extraPortraits(output,panels);
   fs.writeFileSync('weeb-assets.json',JSON.stringify(output));
   console.log(Object.entries(output).map(([k,v])=>k+' '+v.length).join(', '),'Total bytes',JSON.stringify(output).length);
-  await sharp(Buffer.from(svg(panels.join(''),400,300,880,660))).flatten({background:'#635b80'}).png().toFile('art/portraits.png');
+  await sharp(Buffer.from(svg(panels.join(''),400,600,880,1320))).flatten({background:'#635b80'}).png().toFile('art/portraits.png');
 }
 main();
