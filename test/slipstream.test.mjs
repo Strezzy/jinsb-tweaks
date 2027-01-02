@@ -47,7 +47,6 @@ function phone(options={}) {
     class(){return this.name;}
     isKindOfClass_(c){return c.name===this.name||c.name==='UIView'||(c.name==='UIWindow'&&this===win);}
     initWithFrame_(r){this.setFrame_(r);return this;}
-    initWithItems_(labels){this.labels=Array.from(labels);return this;}
     initWithImage_(image){this.image=image;return this;}
     setMaskView_(mask){this.maskView=mask;}
     setMask_(layer){this.mask=layer;}
@@ -56,8 +55,6 @@ function phone(options={}) {
     setFillColor_(color){this.fill=color;}
     setStrokeColor_(color){this.stroke=color;}
     setLineWidth_(value){this.lineWidth=value;}
-    setSelectedSegmentIndex_(i){this.index=i;}
-    selectedSegmentIndex(){return this.index;}
     isHidden(){return this.hidden();}
     window(){return this===win?win:this.parent?.window()??null;}
     screen(){return screen;}
@@ -78,6 +75,8 @@ function phone(options={}) {
     }
     convertRect_fromView_(r,v){return (v||win).convertRect_toView_(r,this);}
     layer(){return this.backing??=Object.assign(make('CALayer'),{view:this});}
+    convertTime_fromLayer_(seconds){return seconds*(options.rate??1)-125.75;}
+    setSpeed_(value){this.speed=value;}
     addAnimation_forKey_(animation,key){
       this.animations.set(key,animation);animations.push({layer:this,key,animation,at:now/1000});
     }
@@ -89,7 +88,7 @@ function phone(options={}) {
   }
   Object.assign(View.prototype,bridge);
   for(const key of ('frame hidden alpha opacity opaque clipsToBounds masksToBounds cornerRadius backgroundColor windowLevel '+
-    'scrollsToTop directionalLockEnabled showsVerticalScrollIndicator contentSize contentOffset '+
+    'selected accessibilityLabel font adjustsFontSizeToFitWidth minimumScaleFactor '+
     'transform userInteractionEnabled accessibilityElementsHidden shadowOpacity borderWidth borderColor').split(' ')){
     View.prototype[key]=function(){return this.props[key];};
     View.prototype['set'+key[0].toUpperCase()+key.slice(1)+'_']=function(v){this.props[key]=Array.isArray(v)?Array.from(v):v;};
@@ -102,11 +101,28 @@ function phone(options={}) {
     snapshots.push({source,rect:Array.from(r),after,insets,view});return view;
   }
   const win=make(host,[0,0,width,height]);
+  if(options.safeInsets)win.safeAreaInsets=()=>options.safeInsets;
+  function button(){
+    const label=make('UILabel');
+    return Object.assign(make('UIButton'),{
+      titleLabel:()=>label,
+      setTitle_forState_(text,state){assert.equal(state,0);this.title=text;},
+      setTitleColor_forState_(color,state){assert.equal(state,0);this.titleColor=color;},
+      addTarget_action_forControlEvents_(target,action,events){Object.assign(this,{target,action,events});},
+      tap(){
+        assert.ok(this.window()&&!this.hidden()&&this.userInteractionEnabled());
+        assert.equal(this.events,64); // UIControlEventTouchUpInside
+        return invoke(this.name,'sendAction:to:forEvent:',this,this.action,this.target,object({}));
+      }
+    });
+  }
   const rgba=(...components)=>object({components,CGColor:()=>components});
   const animation=path=>object({path,setValues_(v){this.values=Array.from(v);},setKeyTimes_(t){this.times=Array.from(t);},
     setDuration_(d){this.duration=d;},setAnimations_(a){this.tracks=Array.from(a);}});
   const shared=m=>({sharedInstance:()=>object(m)});
   const classes={
+    UIButton:{buttonWithType_:button},
+    UIFont:{systemFontOfSize_:size=>({size})},
     NSData:{alloc:()=>({initWithBase64EncodedString_options_:s=>Buffer.from(s,'base64')})},
     UIImage:{imageWithData_:data=>data},
     CAShapeLayer:{layer:()=>make('CAShapeLayer')},
@@ -145,8 +161,8 @@ function phone(options={}) {
   vm.runInNewContext(pkg.script,{
     cls,pref:k=>prefs[k],onPrefs:fn=>{notify=fn;},onSwitch:fn=>{switched=fn;},
     hook(name,sel,fn){if(!cls(name)||absent(name,sel))return false;hooks.set(name+'.'+sel,fn);return true;},
-    after:(s,fn)=>timers.push({at:now+Math.round(1000*s),fn}),
-    whenGone:(...args)=>gone.push(args),log:s=>logs.push(s),
+    after:(s,fn)=>timers.push({at:now+Math.round(1000*(options.resident?Math.max(.02,s):s)),fn}),
+    whenGone:(...args)=>{if(!options.resident)gone.push(args);},log:s=>logs.push(s),
     Date:class extends Date{static now(){return 1000000+now;}},Math:math
   },{timeout:1000});
   return {win,card,controller,make,tick,hooks,invoke,sentinel,timers,calls,logs,animations,snapshots,gone,pulses,get haptics(){return pulses.length;},
@@ -173,8 +189,9 @@ function clean(p){
   assert.ok(!walk(p.win).some(v=>v.name==='Snapshot'||v.name==='UIView'));
   for(const [dock] of p.gone){
     assert.equal(dock.superview(),null);
-    if(dock.name==='UIScrollView'){
-      assert.deepEqual(dock.children.map(v=>v.name),['UISegmentedControl']);
+    if(dock.children[0]?.name==='UIButton'){
+      assert.equal(dock.children.length,names.length+1);
+      assert.ok(dock.children.every(v=>v.name==='UIButton'));
       continue;
     }
     assert.equal(dock.children.length,0);
@@ -427,22 +444,23 @@ test('card reuse restores the live view before iOS reassigns it',()=>{
   clean(p);
 });
 
-test('rapid swipes bound the number of cards and share a single reclaimable mount',()=>{
-  const p=phone({prefs:{animation:'Random',haptics:true}});
+test('rapid ordinary swipes keep the oldest card, bound work and share one mount',()=>{
+  const p=phone({prefs:{animation:'Glitch',haptics:true}});
   for(let i=0;i<12;i++){
     const b=p.card({committed:true});
+    p.change({animation:i%2?'Genie':'Glitch'});
     release(b);b.kill();
     assert.ok(p.gone[0][0].children.length<=3);
     assert.equal(groups(p,'island').filter(a=>a.layer.view.window()).length,1);
     p.tick(.02);
   }
   assert.equal(p.gone.length,1);
-  // These swipes are closer together than the first cue. Only the last can play.
-  assert.equal(p.haptics,0);
-  assert.equal(groups(p,'cover').length,12);
+  assert.ok(groups(p,'Glitch')[0].layer.view.window()===p.win);
+  assert.equal(groups(p,'cover').length,3);
+  assert.equal(p.calls.length,24);
   const choices=p.animations.filter(a=>names.includes(a.key.slice('slipstream.'.length)))
     .filter((a,i,rows)=>!i||a.at!==rows[i-1].at).map(a=>a.key);
-  assert.equal(choices.length,12);
+  assert.equal(choices.length,3);
   assert.ok(choices.every((mode,i)=>!i||mode!==choices[i-1]));
   clean(p);
   assert.ok(p.haptics>=3 && p.haptics<=7);
@@ -635,47 +653,60 @@ test('delivered preferences apply on the next swipe even without a callback or a
   clean(p);
 });
 
-function transition(p,mode,phase='End'){
+function transition(p,mode,phase='End',host=p.win){
   const bridge={respondsToSelector_(s){return typeof this[s]==='function';}};
   const ctx={...bridge,toLayoutState:()=>({...bridge,unlockedEnvironmentMode:()=>mode})};
   const sel='layoutStateTransitionCoordinator:transitionDid'+phase+'WithTransitionContext:';
-  p.controller.viewIfLoaded=()=>p.win;
+  p.controller.viewIfLoaded=()=>host;
   assert.equal(p.invoke(p.controller.name,sel,p.controller,null,ctx),p.sentinel);
 }
-const picker=p=>walk(p.win).find(v=>v.name==='UISegmentedControl');
-test('optional native picker works on the next swipe with no host update and yields to settings',()=>{
+const picker=p=>walk(p.win).find(v=>v.name==='UIView'&&v.children[0]?.name==='UIButton');
+const buttonAction='sendAction:to:forEvent:';
+test('every picker button applies on the next swipe and the session selection survives reopening',()=>{
   const p=phone();
   transition(p,2);
   assert.equal(picker(p),undefined);
+  assert.ok(!p.hooks.has('UIButton.'+buttonAction));
   p.change({animation:'Pick in Switcher'});
   transition(p,1);
   assert.equal(picker(p),undefined);
   transition(p,2);
-  const control=picker(p);
-  assert.deepEqual(control.labels,names);
-  assert.equal(control.userInteractionEnabled(),true);
-  control.setSelectedSegmentIndex_(names.indexOf('Genie'));
-  transition(p,2); // a repeated end notification must not undo that tap
-  p.card().kill();
-  assert.equal(groups(p,'Genie').length,22);
-  p.tick(1);
-  control.setSelectedSegmentIndex_(names.indexOf('Fold'));
-  p.card().kill();
-  assert.equal(groups(p,'Fold').length,8);
+  const panel=picker(p), [toggle,...buttons]=panel.children;
+  assert.deepEqual(buttons.map(v=>v.title),names);
+  let previous=names[0];
+  for(const button of buttons){
+    assert.ok(buttons.every(v=>v.hidden()));
+    assert.equal(toggle.tap(),p.sentinel);
+    assert.deepEqual(buttons.filter(v=>v.selected()).map(v=>v.title),[previous]);
+    assert.equal(button.tap(),p.sentinel);
+    assert.ok(buttons.every(v=>v.hidden()));
+    assert.ok(toggle.title.includes(button.title));
+    transition(p,2); // A repeated transition must not undo the tap.
+    const start=p.animations.length;
+    p.card().kill();
+    assert.ok(p.animations.slice(start).some(a=>a.key==='slipstream.'+button.title));
+    p.tick(2);
+    previous=button.title;
+  }
   transition(p,1,'Begin');
   assert.equal(picker(p),undefined);
   transition(p,2);
-  assert.equal(picker(p),control);
-  assert.equal(control.selectedSegmentIndex(),names.indexOf('Fold'));
+  assert.ok(picker(p)===panel);
+  assert.ok(toggle.title.includes(previous));
+  toggle.tap();toggle.tap(); // Done keeps the previous choice.
+  assert.ok(buttons.every(v=>v.hidden()));
+  assert.ok(toggle.title.includes(previous));
   p.change({animation:'Vortex'});
   assert.equal(picker(p),undefined);
+  const before=groups(p,'Vortex').length;
   p.card().kill();
-  assert.equal(groups(p,'Vortex').length,24);
+  assert.equal(groups(p,'Vortex').length-before,24);
   clean(p);
 });
 test('picker is removed on lock, exit and disable, and absent on unsupported layouts',()=>{
   const prefs={animation:'Pick in Switcher'};
-  for(const opt of [{cut:null},{missing:['UISegmentedControl']},{missing:[
+  for(const opt of [{cut:null},{width:300},{missing:['UIButton']},{missing:['UIButton.'+buttonAction]},
+    {missing:['UIButton.addTarget:action:forControlEvents:']},{missing:[
     'layoutStateTransitionCoordinator:transitionDidBeginWithTransitionContext:']}]){
     const p=phone({...opt,prefs});
     transition(p,2);
@@ -685,7 +716,9 @@ test('picker is removed on lock, exit and disable, and absent on unsupported lay
   for(const stop of [()=>p.lock(true),()=>p.screenOn(false),()=>p.toggle(false),
     ()=>p.invoke(p.controller.name,'viewWillDisappear:',p.controller,true)]){
     transition(p,2);
-    assert.ok(picker(p));
+    const [toggle,...buttons]=picker(p).children;
+    assert.ok(buttons.every(v=>v.hidden()));
+    toggle.tap();
     stop();
     assert.equal(picker(p),undefined);
     p.lock(false);p.screenOn(true);p.toggle(true);
@@ -694,26 +727,65 @@ test('picker is removed on lock, exit and disable, and absent on unsupported lay
   clean(p);
 });
 
-test('all 16 effects fit in a scrolling picker and the selected end stays visible on reopen',()=>{
-  const p=phone({width:375,prefs:{animation:'Pick in Switcher'}});
+test('collapsed and expanded picker stay in the safe area with nonoverlapping touch targets',()=>{
+  for(const [width,height] of [[320,568],[375,812],[393,852],[402,874],[430,932]]){
+    const safeInsets=width===320?[54,0,34,0]:[59,8,48,14];
+    const [top,left,bottom,right]=safeInsets;
+    const p=phone({prefs:{animation:'Pick in Switcher'},width,height,safeInsets});
+    const host=p.make('SwitcherHost',[6,10,width-12,height-20],p.win);
+    transition(p,2,'End',host);
+    const panel=picker(p), [toggle,...buttons]=panel.children;
+    assert.ok(panel.clipsToBounds()&&panel.userInteractionEnabled());
+    for(const open of [false,true,false]){
+      const [x,y,w,h]=panel.convertRect_toView_(panel.bounds(),p.win);
+      assert.ok(x>=left&&x+w<=width-right&&y>=top&&y+h<=height-bottom);
+      const visible=panel.children.filter(v=>!v.hidden());
+      assert.equal(visible.length,open?names.length+1:1);
+      assert.ok(open?h>200:h<=50);
+      if(open){
+        assert.equal(new Set(buttons.map(v=>v.frame()[0])).size,4);
+        assert.equal(new Set(buttons.map(v=>v.frame()[1])).size,4);
+      }
+      const seen=[];
+      for(const button of visible){
+        const [a,b,c,d]=button.frame();
+        assert.ok(c>=44&&d>=44&&a>=0&&b>=0&&a+c<=w&&b+d<=h);
+        assert.ok(button.titleLabel().adjustsFontSizeToFitWidth());
+        for(const [i,j,k,l] of seen)assert.ok(a+c<=i||i+k<=a||b+d<=j||j+l<=b);
+        seen.push(button.frame());
+      }
+      toggle.tap();
+    }
+    transition(p,1);
+    assert.equal(picker(p),undefined);
+    clean(p);
+  }
+});
+
+test('picker ignores unrelated control events and stale actions from a detached panel',()=>{
+  const p=phone({prefs:{animation:'Pick in Switcher'}});
   transition(p,2);
-  const control=picker(p), strip=control.superview();
-  assert.equal(strip.name,'UIScrollView');
-  assert.equal(strip.scrollsToTop(),false);
-  assert.equal(strip.clipsToBounds(),true);
-  assert.equal(strip.directionalLockEnabled(),true);
-  assert.ok(strip.userInteractionEnabled());
-  assert.ok(strip.frame()[2]<375);
-  assert.equal(strip.contentSize()[0],control.frame()[2]);
-  assert.ok(control.frame()[2]/names.length>=75);
-  assert.equal(strip.contentOffset()[0],0);
-  control.setSelectedSegmentIndex_(names.length-1);
-  p.card().kill();
-  assert.equal(groups(p,'Abduction').length,1);
-  transition(p,1,'Begin');transition(p,2);
-  assert.equal(picker(p),control);
-  assert.equal(control.selectedSegmentIndex(),names.length-1);
-  assert.equal(strip.contentOffset()[0]+strip.frame()[2],strip.contentSize()[0]);
+  const panel=picker(p), [toggle,...buttons]=panel.children;
+  const event={}, other=p.make('UIButton');
+  function send(sender,action,target){
+    const n=p.calls.length;
+    assert.equal(p.invoke(sender.name,buttonAction,sender,action,target,event),p.sentinel);
+    assert.equal(p.calls.length,n+1);
+    const call=p.calls.at(-1);
+    assert.ok(call.self===sender&&call.args[0]===action&&call.args[1]===target&&call.args[2]===event);
+  }
+  toggle.tap();
+  send(other,'setNeedsDisplay',panel);
+  send(buttons[1],'setNeedsDisplay',other);
+  send(buttons[1],'unrelatedAction:',panel);
+  send(p.make('UIControl'),'setNeedsDisplay',panel);
+  assert.ok(buttons.every(v=>!v.hidden()));
+  assert.deepEqual(buttons.filter(v=>v.selected()).map(v=>v.title),[names[0]]);
+  transition(p,1,'Begin');
+  send(toggle,'setNeedsDisplay',panel);
+  send(buttons[1],'setNeedsDisplay',panel);
+  transition(p,2);
+  assert.ok(toggle.title.includes(names[0])&&buttons.every(v=>v.hidden()));
   p.toggle(false);
   clean(p);
 });
@@ -988,15 +1060,199 @@ test('Abduction lifts the card through four rings into the saucer',()=>{
   clean(p);
 });
 
-test('a quick second dismissal retires the mouth or saucer without interrupting the new Island',()=>{
+test('a second dismissal waits for a mouth or saucer to complete before it takes the Island',()=>{
   for(const [animation,id] of [['Abduction','saucer'],['Chomp','gobbler']]){
     const p=phone({prefs:{animation,haptics:true}});
     p.card().kill();p.tick(.22);
     const first=groups(p,id)[0].layer.view;
     assert.equal(first.window(),p.win);
     p.change({animation:'Air Mail'});p.card().kill();
-    assert.equal(first.window(),null);
-    assert.equal(groups(p,'Air Mail')[0].layer.view.window(),p.win);
+    assert.ok(first.window()===p.win);
+    assert.equal(groups(p,'Air Mail').length,0);
+    p.tick(.93);
+    assert.ok(!first.window());
+    assert.ok(groups(p,'Air Mail')[0].layer.view.window()===p.win);
+    clean(p);
+  }
+});
+
+test('resident playback finishes full-length effects on successive isolated swipes',()=>{
+  for(const animation of names){
+    const p=phone({resident:true,prefs:{animation,haptics:true}});
+    let baseline;
+    for(let i=0;i<4;i++){
+      const card=p.card({committed:true});
+      release(card);card.fire(coast,card.scroll);card.kill();
+      const body=groups(p,animation).at(-1), duration=body.animation.duration;
+      const before=p.pulses.length;
+      // The original card can be recycled while its snapshot is still flying.
+      card.fire('prepareForReuse');
+      p.tick(duration-.01);
+      assert.ok(body.layer.view.window()===p.win,animation+' cut short on swipe '+(i+1));
+      const beats=p.pulses.slice(before).map(cue=>cue.strength);
+      if(animation==='Chomp')assert.equal(beats.filter(v=>v>.6).length,3);
+      assert.ok(beats.length>=3);
+      if(!baseline)baseline={duration,beats};
+      assert.deepEqual({duration,beats},baseline);
+      p.tick(2-duration+.01);
+      assert.ok(!body.layer.view.window());
+    }
+    assert.equal(groups(p,'cover').length,4);
+    clean(p);
+  }
+});
+
+test('rapid Island scenes finish in order with complete haptics while iOS closes each card immediately',()=>{
+  for(const order of [['Chomp','Abduction','Chomp'],['Abduction','Chomp','Abduction']]){
+    const p=phone({resident:true,prefs:{haptics:true}});
+    const mounted=()=>groups(p,'island').filter(a=>a.layer.view.window()===p.win);
+    const bodies=()=>p.animations.filter(a=>['slipstream.gobbler','slipstream.saucer'].includes(a.key));
+    for(const [i,animation] of order.entries()){
+      p.tick([0,.22,.25][i]);
+      p.change({animation});
+      const card=p.card();
+      assert.equal(card.kill(i),p.sentinel);
+      assert.equal(p.calls.length,i+1);
+      assert.equal(p.calls[i].at,[0,.22,.47][i]);
+      assert.equal(p.calls[i].args[0],card.container);
+      assert.equal(mounted().length,1);
+      assert.ok(bodies()[0].layer.view.window()===p.win);
+    }
+    // Check playback near the end of each animation, past the last cue.
+    let now=.47;
+    for(let i=0;i<3;i++){
+      if(i){p.tick(.17);now+=.17;}
+      const current=bodies()[i];
+      assert.ok(current);
+      assert.equal(current.key,order[i]==='Chomp'?'slipstream.gobbler':'slipstream.saucer');
+      const end=current.at+current.animation.duration;
+      p.tick(end-now-.01);
+      now=end-.01;
+      assert.equal(mounted().length,1);
+      assert.ok(current.layer.view.window()===p.win);
+      const beats=p.pulses.slice(i*7);
+      assert.equal(beats.length,7);
+      assert.ok(beats.every(b=>b.at>=current.at*1000&&b.at<=end*1000));
+      if(order[i]==='Chomp')assert.equal(beats.filter(b=>b.strength>.6).length,3);
+    }
+    clean(p);
+    assert.equal(bodies().length,3);
+    assert.equal(groups(p,'cover').length,3);
+    assert.equal(p.calls.length,3);
+  }
+});
+
+test('overflow uses native dismissal without evicting a playing scene or growing the backlog',()=>{
+  const p=phone({resident:true,prefs:{animation:'Chomp'}});
+  for(let i=0;i<8;i++){
+    const card=p.card();
+    assert.equal(card.kill(),p.sentinel);
+    if(i>=3)assert.ok(!card.container.layer().animationForKey_(cover));
+    p.tick(.06);
+  }
+  assert.equal(p.calls.length,8);
+  assert.ok(groups(p,'gobbler')[0].layer.view.window()===p.win);
+  p.tick(4);
+  assert.equal(groups(p,'gobbler').length,3);
+  assert.equal(groups(p,'cover').length,3);
+  assert.equal(p.calls.length,8);
+  clean(p);
+});
+
+test('an early cleanup callback cannot remove Chomp before its third bite',()=>{
+  const p=phone({resident:true,prefs:{animation:'Chomp',haptics:false}});
+  p.card().kill();
+  const face=groups(p,'gobbler')[0].layer.view;
+  p.timers[0].at=242;
+  p.tick(1);
+  assert.ok(face.window()===p.win);
+  assert.equal(p.haptics,0);
+  clean(p);
+});
+
+test('only the temporary scene compensates for inherited playback speed, without drift between swipes',()=>{
+  for(const rate of [.5,1,1.25,2,4]){
+    const p=phone({resident:true,prefs:{animation:'Chomp'},rate});
+    for(let i=0;i<3;i++){
+      const card=p.card();
+      card.kill();
+      const stage=groups(p,'gobbler').at(-1).layer.view.superview();
+      approx(rate*(stage.layer().speed??1),1);
+      for(const original of [p.win,stage.superview(),card.container,card.page]){
+        assert.equal(original.layer().speed,undefined);
+      }
+      p.tick(2);
+    }
+    clean(p);
+  }
+});
+
+test('two different effects waiting behind Chomp start in order with separate haptics',()=>{
+  const p=phone({resident:true,prefs:{haptics:true}});
+  for(const animation of ['Chomp','Air Mail','Unzip']){
+    p.change({animation});
+    p.card().kill();
+    p.tick(.2);
+  }
+  p.tick(3);
+  const islands=groups(p,'island');
+  assert.equal(islands.length,3);
+  for(const [i,a] of islands.entries()){
+    const end=a.at+a.animation.duration;
+    if(i<2)assert.ok(islands[i+1].at>=end);
+    assert.equal(p.pulses.filter(b=>b.at>=a.at*1000&&b.at<=end*1000).length,[7,6,7][i]);
+  }
+  clean(p);
+});
+
+test('a completed dismissal survives a recycled drag and another window disappearing',()=>{
+  const p=phone({resident:true,prefs:{animation:'Chomp',haptics:true,diagnostics:true}});
+  const b=p.card({committed:true});release(b);b.kill();
+  const face=groups(p,'gobbler')[0].layer.view;
+  p.tick(.12);
+  b.fire('scrollViewWillBeginDragging:',b.scroll);
+  const other=p.make(p.controller.name),win=p.make('OtherWindow');
+  other.viewIfLoaded=()=>({respondsToSelector_:k=>k==='window',window:()=>win});
+  p.invoke(other.name,'viewWillDisappear:',other,true);
+  p.tick(.86);
+  assert.ok(face.window()===p.win);
+  assert.equal(p.haptics,7);
+  assert.ok(!b.container.layer().animationForKey_(cover));
+  clean(p);
+  assert.match(p.logs.at(-1),/Chomp ended .*complete, 1115\/1080ms/);
+});
+
+test('late native playback keeps the scene mounted beyond its nominal duration',()=>{
+  const p=phone({resident:true,prefs:{animation:'Abduction',haptics:false}});
+  p.card().kill();
+  const saucer=groups(p,'saucer')[0], nominal=saucer.animation.duration;
+  for(const {animation} of p.animations)animation.duration+=.22;
+  p.tick(nominal+.16);
+  assert.ok(saucer.layer.animations.has(saucer.key));
+  assert.ok(saucer.layer.view.window()===p.win);
+  clean(p);
+});
+
+test('lock, screen off, disable and switcher exit discard waiting scenes and their haptics',()=>{
+  for(const cancel of ['lock','dark','disable','exit']){
+    const p=phone({resident:true,prefs:{animation:'Chomp',haptics:true}});
+    p.card().kill();p.tick(.22);
+    p.change({animation:'Abduction'});
+    p.card().kill();p.tick(.25);
+    p.card().kill();
+    const count=p.haptics;
+    assert.ok(count>0);
+    if(cancel==='lock')p.lock(true);
+    if(cancel==='dark')p.screenOn(false);
+    if(cancel==='disable')p.toggle(false);
+    if(cancel==='exit')p.invoke(p.controller.name,'viewWillDisappear:',p.controller,true);
+    assert.ok(!groups(p,'gobbler')[0].layer.view.window());
+    if(cancel==='lock')p.lock(false);
+    if(cancel==='dark')p.screenOn(true);
+    if(cancel==='disable')p.toggle(true);
+    p.tick(4);
+    assert.equal(groups(p,'saucer').length,0);
+    assert.equal(p.haptics,count);
     clean(p);
   }
 });

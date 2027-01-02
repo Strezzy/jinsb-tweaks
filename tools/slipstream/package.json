@@ -2,7 +2,7 @@
   "id": "io.github.strezzy.slipstream",
   "name": "Slipstream",
   "author": "Strezzy",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "section": "Animations",
   "description": "Swipe an app card into a reactive Dynamic Island. Choose from 16 animations with synchronized haptics, including Chomp, Cardistry and Air Mail. Inspired by Swallow by Billie. iOS handles dismissal.",
   "prefs": [
@@ -55,7 +55,7 @@
     },
     {
       "kind": "note",
-      "title": "Pick in Switcher adds a picker below the cards in portrait. Swipe it sideways for all 16 effects. Your selection lasts for this session."
+      "title": "In Pick in Switcher, tap Effects below the cards to choose from all 16 animations. Your selection lasts for this session."
     },
     {
       "key": "diagnostics",
@@ -65,7 +65,7 @@
     },
     {
       "kind": "note",
-      "title": "Changes apply to the next swipe once JinSB delivers them. Diagnostics show the received choice and the effect used, without app names or card contents."
+      "title": "Changes apply on the next swipe once JinSB delivers them. Diagnostics show the effect, playback time and reason it ended, without app names or card contents."
     }
   ]
 }
