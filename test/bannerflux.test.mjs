@@ -1,0 +1,810 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Simulated JinSB callbacks and view hierarchy. This cannot test the UIKit
+// compositor, native object lifetimes or SpringBoard stability on an iPhone.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import test from 'node:test';
+import vm from 'node:vm';
+
+const feed = JSON.parse(readFileSync(new URL('../repo.json', import.meta.url), 'utf8'));
+const pkg = feed.packages.find(p => p.id === 'io.github.strezzy.bannerflux');
+const script = process.env.BANNER_FLUX_SOURCE ? readFileSync(process.env.BANNER_FLUX_SOURCE, 'utf8') : pkg.script;
+const controller = 'NCNotificationShortLookViewController';
+const bridge = {
+  respondsToSelector_(sel) { return typeof this[sel.replaceAll(':', '_')] === 'function'; },
+  isEqual_(v) { return this === v; }
+};
+const object = methods => Object.assign(Object.create(bridge), methods);
+const rgba = (...components) => object({components, CGColor: () => components});
+const animation = path => object({
+  path,
+  setValues_(v) { this.values = Array.from(v); },
+  setKeyTimes_(t) { this.times = Array.from(t); },
+  setDuration_(d) { this.duration = d; },
+  setAnimations_(a) { this.tracks = Array.from(a); }
+});
+export const walk = view => [view, ...view.children.flatMap(walk)];
+
+export function phone({style = 'Dynamic Island', width = 402, height = 874, cut = [138,11,126,37],
+                       host = 'SBBannerWindow', missing = []} = {}) {
+  const prefs = Object.fromEntries(pkg.prefs.filter(p => p.key).map(p => [p.key, p.default]));
+  prefs.style = style;
+  const hooks = new Map(), timers = [], logs = [], windows = [], animations = [], gone = [], shapeTimes = [];
+  let notify, switched, locked = false, lit = true, now = 0, sequence = 0;
+  // Keep the random shard geometry reproducible across test runs.
+  let seed = 12345;
+  const math = Object.create(Math);
+  math.random = () => (seed = seed * 16807 % 2147483647) / 2147483647;
+  const screen = object({ _exclusionArea: () => cut && object({rect: () => cut}) });
+  const scene = object({screen: () => screen});
+  function tick(seconds) {
+    const end = now + Math.round(1000 * seconds);
+    for (let n=0; ; n++) {
+      timers.sort((a,b) => a.at-b.at);
+      const job = timers[0];
+      const due = job && job.at <= end;
+      now = due ? job.at : end;
+      for (const {layer, key, animation, at} of animations) {
+        if (at + animation.duration <= now/1000 && layer.animations.get(key) === animation)
+          layer.animations.delete(key);
+      }
+      if (!due) return;
+      assert.ok(n < 1000, 'runaway timer');
+      timers.shift().fn();
+    }
+  }
+
+  class View {
+    constructor(name, frame = [0,0,0,0]) {
+      this.name = name;
+      this.props = {frame, hidden:false, alpha:1, opacity:1, userInteractionEnabled:true,
+                    cornerRadius:0, shadowOpacity:0, backgroundHidden:false};
+      this.children = [];
+      this.animations = new Map();
+    }
+    class() { return this.name; }
+    isKindOfClass_(k) { return this.name === k.name || k.name === 'UIView'; }
+    isHidden() { return this.hidden(); }
+    isBackgroundHidden() { return this.backgroundHidden(); }
+    initWithWindowScene_() { windows.push(this); this.setHidden_(true); return this; }
+    initWithEffect_() { return this; }
+    initWithImage_() { return this; }
+    setRootViewController_(vc) {
+      this.root?.removeFromSuperview();
+      this.root = vc?.view();
+      if (this.root) this.addSubview_(this.root);
+    }
+    screen() { return screen; }
+    windowScene() { return scene; }
+    window() { return windows.includes(this) ? this : this.parent?.window() ?? null; }
+    superview() { return this.parent ?? null; }
+    subviews() { return this.children.slice(); }
+    isDescendantOfView_(v) { return v === this || !!this.parent?.isDescendantOfView_(v); }
+    removeFromSuperview() {
+      if (this.parent) this.parent.children.splice(this.parent.children.indexOf(this), 1);
+      this.parent = null;
+    }
+    insertSubview_atIndex_(v, index) {
+      v.removeFromSuperview();
+      this.children.splice(index,0,v);
+      v.parent = this;
+    }
+    insertSubview_belowSubview_(v, ref) { this.insertSubview_atIndex_(v, this.children.indexOf(ref)); }
+    addSubview_(v) { this.insertSubview_atIndex_(v, this.children.length); }
+    bounds() { return [0,0,...this.frame().slice(2)]; }
+    convertRect_toView_([x,y,w,h], to) {
+      for (let v=this; v; v=v.parent) { x+=v.frame()[0]; y+=v.frame()[1]; }
+      for (let v=to; v; v=v.parent) { x-=v.frame()[0]; y-=v.frame()[1]; }
+      return [x,y,w,h];
+    }
+    setNeedsLayout() {}
+    traitCollection() { return object({userInterfaceStyle: () => 2}); }
+    layer() { return this.backing ??= Object.assign(new View('CALayer'), {view:this}); }
+    addSublayer_(l) { this.addSubview_(l); }
+    removeFromSuperlayer() { this.removeFromSuperview(); }
+    addAnimation_forKey_(animation, key) {
+      this.animations.set(key,animation);
+      animations.push({layer:this, key, animation, at:now/1000});
+    }
+    animationForKey_(key) { return this.animations.get(key) ?? null; }
+    removeAnimationForKey_(key) { this.animations.delete(key); }
+  }
+  Object.assign(View.prototype, bridge);
+  for (const key of ('frame hidden alpha opacity shadowOpacity cornerRadius backgroundColor backgroundHidden ' +
+    'clipsToBounds userInteractionEnabled autoresizingMask overrideUserInterfaceStyle text textColor font ' +
+    'windowLevel fillColor strokeColor path lineWidth numberOfLines maximumNumberOfSecondaryTextLines').split(' ')) {
+    View.prototype[key] = function() { return this.props[key]; };
+    View.prototype['set' + key[0].toUpperCase() + key.slice(1) + '_'] = function(v) {
+      this.props[key] = Array.isArray(v) ? Array.from(v) : v;
+    };
+  }
+  function make(name, frame, parent) {
+    if (name === 'CAShapeLayer') shapeTimes.push(now);
+    const v = new View(name, frame);
+    parent?.addSubview_(v);
+    return v;
+  }
+  const win = make(host, [0,0,width,height]);
+  windows.push(win);
+  const shared = members => ({sharedInstance: () => object(members)});
+  const classes = {
+    SBLockScreenManager: shared({isUILocked: () => locked, isLockScreenVisible: () => locked}),
+    SBBacklightController: shared({screenIsOn: () => lit}),
+    UIApplication: {sharedApplication: () => object({keyWindow: () => win, windows: () => windows})},
+    UIScreen: {mainScreen: () => screen},
+    UIViewController: {new() {
+      const root = make('UIView', win.bounds());
+      return object({view: () => root});
+    }},
+    UIColor: {colorWithRed_green_blue_alpha_: rgba, clearColor: () => rgba(0,0,0,0),
+              whiteColor: () => rgba(1,1,1,1), blackColor: () => rgba(0,0,0,1)},
+    UIImage: {_applicationIconImageForBundleIdentifier_format_scale_: () => object({})},
+    UIFont: {boldSystemFontOfSize_: n => n, systemFontOfSize_: n => n},
+    UIGlassEffect: {effectWithStyle_: () => object({})},
+    UIBlurEffect: {effectWithStyle_: () => object({})},
+    CAKeyframeAnimation: {animationWithKeyPath_: animation},
+    CAAnimationGroup: {animation: () => animation()},
+    CAShapeLayer: {layer: () => make('CAShapeLayer')},
+    UIBezierPath: {bezierPath: () => object({
+      points: [], moveToPoint_(p) { this.points.push(p); }, addLineToPoint_(p) { this.points.push(p); },
+      closePath() {}, CGPath() { return this.points; }
+    })}
+  };
+  const cache = new Map();
+  function cls(name) {
+    if (missing.includes(name)) return null;
+    if (!cache.has(name)) cache.set(name, object({
+      name, alloc: () => make(name), new: () => make(name),
+      instancesRespondToSelector_: sel => !missing.includes(sel), ...classes[name]
+    }));
+    return cache.get(name);
+  }
+  function invoke(name, sel, self, orig, ...args) {
+    const hook = hooks.get(name + '.' + sel);
+    return hook ? hook(self,orig,...args) : orig(...args);
+  }
+  function banner({frame = [12,62,width-24,80], lines = 6, app = 'com.apple.MobileSMS',
+                   parent = win, reentrant = false} = {}) {
+    const root = make('UIView', frame, parent);
+    const look = make('NCNotificationShortLookView', root.bounds(), root);
+    const platter = make('NCPlatterView', look.bounds(), look);
+    const material = make('MTMaterialView', platter.bounds(), platter);
+    const content = make('NCNotificationSeamlessContentView', platter.bounds(), platter);
+    const body = make('NCNotificationBodyLabel', [64,30,frame[2]-88,36], content);
+    platter.layer().setShadowOpacity_(0.35);
+    look.setMaximumNumberOfSecondaryTextLines_(2);
+    body.setNumberOfLines_(2);
+    body.sizeThatFits_ = ([w,h]) => [w, Math.min(h, 18*Math.min(lines,body.numberOfLines() || lines))];
+    const id = ++sequence;
+    const request = object({sectionIdentifier: () => app, notificationIdentifier: () => String(id)});
+    const calls = [];
+    const vc = object({viewIfLoaded: () => root, notificationRequest: () => request,
+      _updatePreferredContentSize() { if (reentrant) fire('viewDidLayoutSubviews'); }
+    });
+    function fire(sel, ...args) {
+      return invoke(controller, sel, vc, (...args) => { calls.push({sel,args}); }, ...args);
+    }
+    if (reentrant) {
+      const insert = platter.insertSubview_atIndex_.bind(platter);
+      platter.insertSubview_atIndex_ = (...args) => { insert(...args); fire('viewDidLayoutSubviews'); };
+    }
+    function show() {
+      fire('viewWillAppear:',true);
+      fire('viewIsAppearing:',true);
+      fire('viewDidLayoutSubviews');
+      fire('viewDidAppear:',true);
+    }
+    function hide() {
+      fire('viewWillDisappear:',true);
+      root.removeFromSuperview();
+      fire('viewDidDisappear:',true);
+    }
+    return {root, look, platter, material, content, body, vc, request, calls, fire, show, hide};
+  }
+  vm.runInNewContext(script, {
+    cls, pref: k => prefs[k], onPrefs: fn => { notify = fn; }, onSwitch: fn => { switched = fn; },
+    hook(name,sel,fn) { hooks.set(name + '.' + sel,fn); return true; },
+    after: (s,fn) => timers.push({at:now+Math.round(1000*s),fn}),
+    whenGone: (...args) => gone.push(args), log: s => logs.push(s),
+    Date: class extends Date { static now() { return 1000000 + now; } }, Math: math
+  }, {timeout:1000});
+  return {win, windows, banner, make, tick, hooks, timers, logs, animations, gone, shapeTimes,
+    change(fields) { Object.assign(prefs, fields); notify(); },
+    toggle(value) { switched(value); },
+    lock(value) {
+      locked = value;
+      invoke('SBLockScreenManager', '_sendUILockStateChangedNotification', null, () => {});
+    },
+    screenOn(value) {
+      lit = value;
+      invoke('SBBacklightController', '_notifyObserversDidTransitionToBacklightState:source:', null, () => {}, value,0);
+    }
+  };
+}
+
+const taps = b => b.calls.filter(c => c.sel === '_handleTapOnView:');
+const shards = p => p.animations.filter(a => a.layer.name === 'CAShapeLayer');
+function readable(b) {
+  for (const v of [b.root,b.look,b.platter,b.content,b.body]) {
+    assert.equal(v.isHidden(), false, v.name);
+    assert.equal(v.alpha(), 1, v.name);
+    assert.equal(v.layer().opacity(), 1, v.name);
+  }
+  assert.equal(b.look.userInteractionEnabled(), true);
+  assert.ok(b.body.isDescendantOfView_(b.look));
+}
+function oneBanner(p,b) {
+  readable(b);
+  assert.ok(p.win.children.at(-1) === b.root);
+  assert.ok(p.win.children.length <= 2);
+  if (p.win.children.length === 2) assert.equal(p.win.children[0].userInteractionEnabled(), false);
+}
+function restored(b) {
+  readable(b);
+  assert.equal(b.material.isHidden(), false);
+  assert.equal(b.platter.isBackgroundHidden(), false);
+  assert.equal(b.platter.layer().shadowOpacity(), 0.35);
+  assert.equal(b.look.maximumNumberOfSecondaryTextLines(), 2);
+  assert.equal(b.body.numberOfLines(), 2);
+  const native = walk(b.root);
+  assert.equal(native.length, 6);
+  for (const v of native) assert.equal(v.layer().animations.size, 0, v.name + ' still animated');
+}
+function idle(p) {
+  p.tick(5);
+  assert.deepEqual(p.logs, []);
+  assert.equal(p.timers.length, 0);
+  assert.equal(p.windows.filter(w => !w.isHidden()).length, 1);
+  assert.equal(walk(p.win).length, 1);
+}
+
+test('all four styles forward UIKit callbacks and preserve one copy of the native content', () => {
+  const styles = pkg.prefs.find(p => p.key === 'style').options;
+  assert.deepEqual(styles, ['Soft Bounce', 'Glass Pill', 'Jelly', 'Dynamic Island']);
+  for (const style of styles) {
+    const p = phone({style}), b = p.banner({lines:1});
+    b.show();
+    p.tick(1.5);
+    assert.ok(p.animations.length, style);
+    assert.ok(b.material.isHidden() || b.platter.isBackgroundHidden(), style);
+    assert.equal(walk(p.win).filter(v => v.name.includes('Label')).length, 1);
+    readable(b);
+    b.fire('_handleTapOnView:', b.look);
+    assert.equal(taps(b)[0].args[0], b.look);
+    b.hide();
+    assert.deepEqual(b.calls.map(c => c.sel), ['viewWillAppear:', 'viewIsAppearing:',
+      'viewDidLayoutSubviews', 'viewDidAppear:', '_handleTapOnView:', 'viewWillDisappear:', 'viewDidDisappear:']);
+    for (const c of b.calls.filter(c => c.sel.endsWith('Appear:') || c.sel.endsWith('Disappear:')))
+      assert.deepEqual(c.args, [true]);
+    restored(b);
+    idle(p);
+  }
+});
+
+test('clipped messages expand once and the next tap opens the original notification', () => {
+  const p = phone(), b = p.banner({reentrant:true});
+  b.show();
+  p.tick(1);
+  b.fire('_handleTapOnView:', b.look);
+  assert.equal(taps(b).length, 0);
+  assert.ok(b.look.maximumNumberOfSecondaryTextLines() >= 6);
+  assert.equal(b.body.numberOfLines(), 2);
+  b.fire('_handleTapOnView:', b.look);
+  assert.equal(taps(b).length, 1);
+  p.change({expand:false});
+  assert.equal(b.look.maximumNumberOfSecondaryTextLines(), 2);
+  b.fire('_handleTapOnView:', b.look);
+  assert.equal(taps(b).length, 2);
+  b.hide();
+  restored(b);
+  idle(p);
+});
+
+test('an unsupported text measurement restores the line count and forwards the tap', () => {
+  const p = phone(), b = p.banner();
+  b.show();
+  b.body.sizeThatFits_ = () => { throw Error('measurement unavailable'); };
+  b.fire('_handleTapOnView:', b.look);
+  assert.equal(taps(b).length, 1);
+  assert.equal(b.body.numberOfLines(), 2);
+  p.toggle(false);
+  restored(b);
+});
+
+test('Lock Screen and Notification Center copies never receive banner effects', () => {
+  for (const host of ['CSCoverSheetWindow','SBLockScreenWindow','SBNotificationCenterWindow','ListWindow','UIWindow']) {
+    const p = phone({host}), b = p.banner();
+    b.show();
+    b.fire('_handleTapOnView:', b.look);
+    assert.equal(taps(b).length, 1);
+    restored(b);
+    b.hide();
+    assert.equal(p.animations.length, 0, host);
+    idle(p);
+  }
+});
+
+test('a banner host in a generic window is supported even with no glass effect class', () => {
+  const p = phone({host:'UIWindow', missing:['UIGlassEffect']});
+  const parent = p.make('BNBannerHostView', p.win.bounds(), p.win);
+  const b = p.banner({parent,app:'org.example.unknown'});
+  b.show();
+  p.tick(1);
+  assert.ok(p.animations.length);
+  readable(b);
+  b.hide();
+  restored(b);
+  parent.removeFromSuperview();
+  idle(p);
+});
+
+test('a material view containing native labels remains visible', () => {
+  const p = phone(), b = p.banner();
+  b.material.addSubview_(b.content);
+  b.show();
+  p.tick(1);
+  readable(b);
+  assert.equal(b.material.isHidden(), false);
+  b.hide();
+  restored(b);
+  idle(p);
+});
+
+test('power changes and disable immediately clean up active banners and suppress previews', () => {
+  for (const stop of [p => p.lock(true), p => p.screenOn(false), p => p.toggle(false)]) {
+    const p = phone(), b = p.banner();
+    b.show();
+    assert.ok(p.animations.length);
+    stop(p);
+    restored(b);
+    const count = p.animations.length;
+    p.change({test:true});
+    b.hide();
+    const next = p.banner();
+    next.show();
+    restored(next);
+    next.hide();
+    idle(p);
+    assert.equal(p.animations.length, count);
+  }
+});
+
+test('reentrant layout and repeated appearance keep a single decoration', () => {
+  const p = phone(), b = p.banner({reentrant:true});
+  b.show();
+  p.tick(1);
+  const count = p.animations.length;
+  assert.ok(count);
+  for (let i=0; i<20; i++) b.fire('viewDidLayoutSubviews');
+  b.fire('viewDidAppear:',true);
+  p.change({test:true});
+  assert.equal(p.animations.length, count);
+  assert.equal(p.windows.length, 1);
+  readable(b);
+  b.hide();
+  restored(b);
+  idle(p);
+});
+
+test('canceling dismissal preserves the real view and cancels temporary effects', () => {
+  for (const style of ['Dynamic Island', 'Glass Pill']) {
+    const p = phone({style}), b = p.banner();
+    b.show();
+    p.tick(1);
+    b.fire('viewWillDisappear:',true);
+    p.tick(0.05);
+    b.fire('viewDidAppear:',true);
+    p.tick(1);
+    oneBanner(p,b);
+    assert.ok(b.material.isHidden() || b.platter.isBackgroundHidden());
+    assert.equal(p.windows.filter(w => !w.isHidden()).length, 1);
+    p.toggle(false);
+    restored(b);
+    b.hide();
+    idle(p);
+  }
+});
+
+test('replacement notifications survive out-of-order cleanup of the previous banner', () => {
+  const p = phone(), first = p.banner();
+  first.show();
+  p.tick(0.05);
+  const second = p.banner({app:'com.apple.mobilemail'});
+  second.show();
+  first.hide();
+  p.tick(1);
+  restored(first);
+  oneBanner(p,second);
+  assert.ok(second.material.isHidden() || second.platter.isBackgroundHidden());
+  second.hide();
+  restored(second);
+  idle(p);
+});
+
+test('24 finite, animated shards only on Glass Pill dismissal', () => {
+  for (const style of ['Dynamic Island','Glass Pill']) {
+    const p = phone({style}), b = p.banner();
+    b.show();
+    p.tick(1);
+    assert.equal(shards(p).length, 0);
+    b.hide();
+    idle(p);
+    assert.equal(shards(p).length, style === 'Glass Pill' ? 24 : 0);
+    for (const {layer,animation} of shards(p)) {
+      assert.ok(layer.path().length >= 3 && layer.path().flat().every(Number.isFinite));
+      assert.ok(animation.duration > 0 && animation.duration < 2);
+      for (const {values,times} of animation.tracks) {
+        assert.ok(values.every(Number.isFinite));
+        assert.equal(values.length, times.length);
+        assert.equal(times[0], 0);
+        assert.equal(times.at(-1), 1);
+        assert.ok(times.every((v,i) => !i || v > times[i-1]));
+      }
+    }
+  }
+});
+
+test('Glass Pill prepares at most four shards per batch outside the lifecycle hooks', () => {
+  const p = phone({style:'Glass Pill'}), b = p.banner();
+  b.show();
+  assert.equal(p.shapeTimes.length, 0);
+  p.tick(1);
+  assert.equal(p.shapeTimes.length, 24);
+  for (const t of new Set(p.shapeTimes)) assert.ok(p.shapeTimes.filter(n => n === t).length <= 4);
+  b.hide();
+  idle(p);
+  assert.equal(p.shapeTimes.length, 24);
+  assert.equal(shards(p).length, 24);
+});
+
+test('early dismissal and lock discard incomplete Glass Pill batches', () => {
+  for (const lock of [false,true]) {
+    const p = phone({style:'Glass Pill'}), b = p.banner();
+    b.show();
+    p.tick(0.08);
+    const partial = p.shapeTimes.length;
+    assert.ok(partial > 0 && partial < 24);
+    if (lock) p.lock(true);
+    b.hide();
+    restored(b);
+    idle(p);
+    assert.equal(p.shapeTimes.length, partial);
+    assert.equal(shards(p).length, 0);
+  }
+});
+
+test('preview is touch-through, synthetic, and cycles examples on both switch edges', () => {
+  const p = phone(), titles = [];
+  for (let i=0; i<6; i++) {
+    p.change({test:i%2 === 0});
+    const visible = p.windows.filter(w => !w.isHidden()).flatMap(walk);
+    const labels = visible.filter(v => v.name === 'UILabel');
+    assert.equal(labels.length, 2);
+    assert.match(labels[1].text(), /Test notification/i);
+    titles.push(labels[0].text());
+    let passes = false;
+    for (let v=labels[0]; v; v=v.parent) if (!v.userInteractionEnabled()) passes = true;
+    assert.ok(passes);
+    idle(p);
+  }
+  assert.equal(new Set(titles).size, 6);
+  assert.ok(p.windows.length <= 2, 'one reusable preview window');
+  assert.ok(p.gone.length <= 2, 'preview cleanup must stay bounded');
+});
+
+test('live bursts do not allocate windows or accumulate per-notification cleanup registrations', () => {
+  for (const style of ['Dynamic Island','Glass Pill']) {
+    const p = phone({style});
+    for (let i=0; i<80; i++) {
+      const b = p.banner();
+      b.show();
+      p.tick(0.6);
+      b.hide();
+      p.tick(2);
+      restored(b);
+      assert.equal(walk(p.win).length, 1);
+      assert.equal(p.timers.length, 0);
+    }
+    idle(p);
+    assert.equal(p.windows.length, 1, style);
+    assert.ok(p.gone.length <= 2, style + ' registered ' + p.gone.length + ' cleanup callbacks');
+    if (style === 'Glass Pill') assert.equal(shards(p).length, 80*24);
+  }
+});
+
+test('an unmeasured banner holds the stock view until valid layout before didAppear', () => {
+  const p = phone(), b = p.banner({frame:[12,-80,378,80]});
+  b.platter.setFrame_([0,0,0,0]);
+  b.fire('viewWillAppear:',true);
+  b.fire('viewIsAppearing:',true);
+  b.fire('viewDidLayoutSubviews');
+  p.tick(0.06);
+  const tracks = [...b.root.layer().animations.values()].flatMap(a => a.tracks || [a]);
+  assert.ok(tracks.some(t => t.path === 'opacity' && t.values[0] === 0 && t.values[1] === 0));
+  b.root.setFrame_([12,62,378,80]);
+  b.platter.setFrame_(b.look.bounds());
+  b.fire('viewDidLayoutSubviews');
+  const n = p.animations.length;
+  const backdrop = p.win.children.find(v => v !== b.root);
+  assert.ok(backdrop && p.animations.some(a => a.layer.view?.isDescendantOfView_(backdrop)));
+  p.tick(0.22);
+  b.fire('viewDidAppear:',true);
+  assert.equal(p.animations.length, n);
+  p.tick(1);
+  oneBanner(p,b);
+  b.hide();
+  restored(b);
+  idle(p);
+});
+
+test('an unmeasured banner cannot stay suppressed when the next layout never arrives', () => {
+  const p = phone(), b = p.banner();
+  b.platter.setFrame_([0,0,0,0]);
+  b.fire('viewWillAppear:',true);
+  b.fire('viewIsAppearing:',true);
+  p.tick(0.5);
+  restored(b);
+  b.hide();
+  idle(p);
+});
+
+test('a late attachment hides the stock view before the native animator starts', () => {
+  const p = phone(), b = p.banner();
+  b.root.removeFromSuperview();
+  b.fire('viewWillAppear:',true);
+  assert.equal(p.animations.length, 0);
+  p.win.addSubview_(b.root);
+  const transition = p.hooks.get('SBBannerCustomTransitionAnimator.animateTransition:');
+  const context = {};
+  let calls = 0;
+  transition({}, received => {
+    calls++;
+    assert.equal(received, context);
+    const tracks = [...b.root.layer().animations.values()].flatMap(a => a.tracks || [a]);
+    assert.ok(tracks.some(t => t.path === 'opacity' && t.values[0] === 0));
+    oneBanner(p,b);
+  }, context);
+  assert.equal(calls, 1);
+  const count = p.animations.length;
+  b.fire('viewIsAppearing:',true);
+  b.fire('viewDidLayoutSubviews');
+  b.fire('viewDidAppear:',true);
+  assert.equal(p.animations.length, count);
+  p.tick(1);
+  readable(b);
+  b.hide();
+  restored(b);
+  idle(p);
+});
+
+test('incoming notification interrupts synthetic content and stale preview timers', () => {
+  const p = phone({style:'Glass Pill'});
+  p.change({test:true});
+  p.tick(0.1);
+  const b = p.banner();
+  b.show();
+  p.tick(4);
+  assert.equal(p.windows.filter(w => !w.isHidden()).length, 1);
+  assert.equal(walk(p.win).filter(v => v.name === 'UILabel').length, 0);
+  assert.equal(shards(p).length, 0);
+  readable(b);
+  b.hide();
+  idle(p);
+});
+
+const motion = (p,name='island') => p.animations.filter(a => a.key === 'bannerflux.'+name);
+const track = (entry,path) => entry.animation.tracks.find(t => t.path === path);
+function close(value, target) {
+  assert.ok(Math.abs(value-target)<1e-6, value + ' vs ' + target);
+}
+function checkBubble(entry, cut, reverse=false) {
+  const {view} = entry.layer;
+  const [x,y,w,h] = view.frame();
+  const xs = track(entry,'position.x'), ys = track(entry,'position.y');
+  const sx = track(entry,'transform.scale.x'), sy = track(entry,'transform.scale.y');
+  assert.deepEqual(xs.times, sx.times);
+  assert.deepEqual(ys.times, sy.times);
+  const widths = sx.values.map(n=>n*w), heights = sy.values.map(n=>n*h);
+  assert.equal(y,cut[1]);
+  assert.ok(w>cut[2] && h>cut[3]);
+  for (let i=0;i<ys.times.length;i++) {
+    close(ys.values[i]-heights[i]/2, cut[1]);
+    assert.ok(xs.values[i]-widths[i]/2 >= -0.01);
+    assert.ok(widths[i] >= cut[2]-.01 && heights[i] >= cut[3]-.01);
+  }
+  const small = reverse?-1:0, big = reverse?0:-1;
+  close(xs.values.at(small)-widths.at(small)/2,cut[0]);
+  close(widths.at(small),cut[2]);
+  close(heights.at(small),cut[3]);
+  close(xs.values.at(big)-widths.at(big)/2,x);
+  close(widths.at(big),w);
+  close(heights.at(big),h);
+  if (!reverse) {
+    // A widening black pill leads the vertical stretch and two rebounds.
+    assert.ok(widths[2] > cut[2]+(w-cut[2])*.5);
+    assert.ok(heights[2] < cut[3]+(h-cut[3])*.15);
+    assert.ok(heights[4]>h && heights[5]<h && heights[6]>h && heights[7]<h);
+    assert.ok(widths[4]>w && widths[5]<w && widths[6]>w);
+  }
+}
+
+test('real and synthetic bubbles expand around the cutout and contract along the same edge', () => {
+  for (const [width,cut] of [[393,[134,11,125,37]], [430,[152,12,126,37]], [402,[138,11,126,37]]]) {
+    const live = phone({width,cut}), sample = phone({width,cut});
+    const b = live.banner({frame:[12,cut[1]+cut[3]+10,width-24,74]});
+    b.show();
+    sample.change({test:true});
+    for (const p of [live,sample]) {
+      const [entry] = motion(p);
+      assert.equal(motion(p).length,1);
+      checkBubble(entry,cut);
+      const pill = entry.layer.view.parent.children.find(v=>v.frame().every((n,i)=>n===cut[i]));
+      assert.deepEqual(pill.backgroundColor().components,[0,0,0,1]);
+      const fade = track(motion(p,'reveal')[0],'opacity');
+      assert.deepEqual(fade.values.slice(0,2),[0,0]);
+      assert.ok(fade.times[1]*fade.duration >= .25);
+      assert.equal(fade.values.at(-1),1);
+      p.tick(1);
+      if (p===live) b.hide();
+      else p.tick(1.4);
+      assert.equal(motion(p).length,2);
+      checkBubble(motion(p)[1],cut,true);
+      idle(p);
+    }
+    for (let i=0;i<2;i++) {
+      const data = p=>motion(p)[i].animation.tracks.map(t=>[t.path,t.values,t.times,t.duration]);
+      assert.deepEqual(data(live),data(sample));
+    }
+    restored(b);
+  }
+});
+
+test('the native slide stays concealed even with an initial thumbnail or negative origin', () => {
+  for (const mini of [true,false]) {
+    const p = phone(), b = p.banner({frame:[12,-69,378,80]});
+    if (mini) b.platter.setFrame_([0,0,175,45]);
+    b.fire('viewWillAppear:',true);
+    p.tick(.045);
+    assert.ok([...b.root.layer().animations.values()].some(a=>a.tracks.some(t=>t.path==='opacity' && !t.values[0])));
+    b.platter.setFrame_([0,0,378,80]);
+    b.fire('viewDidLayoutSubviews');
+    assert.equal(motion(p).length,1);
+    b.root.setFrame_([12,62,378,80]);
+    b.fire('viewIsAppearing:',true);
+    b.material.setHidden_(false);
+    b.platter.setBackgroundHidden_(false);
+    b.fire('viewDidAppear:',true);
+    assert.ok(b.material.isHidden() && b.platter.isBackgroundHidden());
+    assert.equal(motion(p).length,1);
+    p.tick(1);
+    assert.deepEqual(motion(p)[0].layer.view.frame(),[12,11,378,131]);
+    b.hide();
+    restored(b);
+    idle(p);
+  }
+});
+
+test('a lone didAppear cannot replay the banner after iOS has shown it', () => {
+  const p=phone(), b=p.banner();
+  b.fire('viewDidAppear:',true);
+  b.fire('viewDidLayoutSubviews');
+  assert.equal(motion(p).length,0);
+  assert.equal(b.root.layer().animations.size,0);
+  readable(b);
+  b.hide();
+  idle(p);
+});
+
+test('a notch, missing measurement, landscape or side cutout preserves native motion', () => {
+  for (const options of [{cut:[120,0,162,35]}, {cut:null}, {width:874,height:402}, {cut:[13,11,126,37]}]) {
+    const p=phone(options), b=p.banner();
+    b.show();
+    assert.equal(b.root.layer().animations.size,0);
+    assert.equal(b.look.layer().animations.size,0);
+    b.hide();
+    idle(p);
+    assert.equal(motion(p).length,0);
+    restored(b);
+  }
+});
+
+test('rotation restores the native banner even while the bubble is expanding', () => {
+  const p=phone(), b=p.banner();
+  b.show();
+  p.tick(.1);
+  p.win.setFrame_([0,0,874,402]);
+  b.fire('viewDidLayoutSubviews');
+  restored(b);
+  assert.equal(p.win.children.length,1);
+  b.hide();
+  idle(p);
+});
+
+test('interruption before content reveal cannot flash notification text', () => {
+  const p=phone(), b=p.banner();
+  b.show();
+  p.tick(.09);
+  b.fire('viewWillDisappear:',true);
+  assert.ok(track(motion(p,'leave')[0],'opacity').values.every(n=>n===0));
+  p.tick(.05);
+  const replacement=p.banner();
+  replacement.show();
+  b.root.removeFromSuperview();
+  b.fire('viewDidDisappear:',true);
+  p.tick(1);
+  oneBanner(p,replacement);
+  assert.equal(motion(p).at(-1).layer.view.window(),p.win);
+  replacement.hide();
+  idle(p);
+});
+
+test('changing styles and expanding an existing notification does not replay the entrance', () => {
+  const p=phone(), b=p.banner();
+  b.show();
+  p.tick(.85);
+  b.platter.setFrame_([0,0,378,174]);
+  b.fire('viewDidLayoutSubviews');
+  assert.deepEqual(motion(p)[0].layer.view.frame(),[12,11,378,225]);
+  p.change({style:'Soft Bounce'});
+  assert.equal(p.win.children.length,1);
+  p.change({style:'Dynamic Island'});
+  assert.equal(p.win.children.length,2);
+  assert.equal(motion(p).length,1);
+  oneBanner(p,b);
+  b.hide();
+  restored(b);
+  idle(p);
+});
+
+test('the feed ships the editable alpha unchanged and keeps preset compatibility', () => {
+  assert.equal(pkg.script,readFileSync(new URL('../tools/bannerflux/BannerFlux.js',import.meta.url),'utf8'));
+  assert.ok(pkg.script.startsWith('// Banner Flux '+pkg.version+' '));
+  assert.match(pkg.section,/Work in Progress/);
+  assert.equal(pkg.prefs.find(p=>p.key==='style').default,'Dynamic Island');
+  assert.match(pkg.name,/\(Alpha\)/);
+});
+
+test('a swipe during the pop retracts from the displayed size and shade', () => {
+  const p=phone(), b=p.banner();
+  b.show();
+  p.tick(.13);
+  const partial=[60,11,282,44];
+  motion(p)[0].layer.presentationLayer=()=>object({frame:()=>partial});
+  motion(p,'iris')[0].layer.presentationLayer=()=>object({opacity:()=>.89});
+  b.hide();
+  assert.deepEqual(motion(p)[1].layer.view.frame(),partial);
+  assert.equal(track(motion(p,'iris')[1],'opacity').values[0],.89);
+  checkBubble(motion(p)[1],[138,11,126,37],true);
+  idle(p);
+});
+
+test('switching off a preview, live entrance or exit clears all decorations immediately', () => {
+  for (const style of ['Dynamic Island','Glass Pill']) {
+    for (const phase of ['preview','enter','leave']) {
+      const p=phone({style});
+      let b;
+      if (phase==='preview') p.change({test:true});
+      else {
+        b=p.banner();
+        b.show();
+        if (phase==='leave') { p.tick(1); b.hide(); }
+      }
+      p.tick(.09);
+      p.toggle(false);
+      assert.equal(p.windows.filter(w=>!w.isHidden()).length,1);
+      if (b) restored(b);
+      if (phase==='enter') b.hide();
+      assert.equal(walk(p.win).length,1);
+      idle(p);
+    }
+  }
+});
+
+test('the preview displays exactly 24 shards for Glass Pill and never captures pixels', () => {
+  const p=phone({style:'Glass Pill'});
+  p.change({test:true});
+  p.tick(2.4);
+  assert.equal(shards(p).length,24);
+  assert.doesNotMatch(pkg.script,/snapshotView|drawViewHierarchy|renderInContext|resizableSnapshot/);
+  idle(p);
+});
