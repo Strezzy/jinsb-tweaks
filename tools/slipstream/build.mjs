@@ -10,7 +10,7 @@ const source = '../../repo.json';
 const feed = JSON.parse(read(source));
 const entry = JSON.parse(read('package.json'));
 assert.equal(entry.id, 'io.github.strezzy.slipstream');
-assert.equal(entry.name, 'Slipstream');
+assert.equal(entry.name, 'Chomp');
 assert.equal(entry.section, 'Animations');
 const keys = new Set();
 for (const item of entry.prefs) {
@@ -22,7 +22,7 @@ for (const item of entry.prefs) {
   else assert.ok(item.kind === 'switch' && typeof item.default === 'boolean');
 }
 entry.script = read('Slipstream.js');
-assert.ok(entry.script.startsWith('// Slipstream ' + entry.version + ' '));
+assert.ok(entry.script.startsWith('// Chomp ' + entry.version + ' '));
 assert.ok(Buffer.byteLength(entry.script) < 196608);
 new vm.Script(entry.script, {filename: 'Slipstream.js'});
 const icon = readFileSync(path('icon.png'));
@@ -31,7 +31,7 @@ assert.equal(icon.readUInt32BE(16), icon.readUInt32BE(20));
 entry.iconData = icon.toString('base64');
 
 const matches = feed.packages.filter(p => p.id === entry.id);
-assert.ok(matches.length < 2, 'Duplicate Slipstream package');
+assert.ok(matches.length < 2, 'Duplicate Chomp package');
 if (process.argv.includes('--check')) {
   assert.ok(matches.length && JSON.stringify(matches[0]) === JSON.stringify(entry),
     'Run node tools/slipstream/build.mjs to sync the package');

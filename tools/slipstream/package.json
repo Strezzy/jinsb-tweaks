@@ -1,10 +1,10 @@
 {
   "id": "io.github.strezzy.slipstream",
-  "name": "Slipstream",
+  "name": "Chomp",
   "author": "Strezzy",
-  "version": "1.0.5",
+  "version": "1.1.0",
   "section": "Animations",
-  "description": "Swipe an app card into a reactive Dynamic Island. Choose from 16 animations with synchronized haptics, including Chomp, Cardistry and Air Mail. Inspired by Swallow by Billie. iOS handles dismissal.",
+  "description": "Swipe app cards into a hungry Dynamic Island. Choose from 16 effects with synchronized haptics. Turn on Hungry Chomp for curious eyes, drool, and a grumpy stare when you pull a card away. Inspired by Swallow by Billie.",
   "prefs": [
     {
       "key": "animation",
@@ -30,7 +30,17 @@
         "Random",
         "Pick in Switcher"
       ],
-      "default": "Glitch"
+      "default": "Chomp"
+    },
+    {
+      "key": "hungryChomp",
+      "kind": "switch",
+      "title": "Hungry Chomp",
+      "default": false
+    },
+    {
+      "kind": "note",
+      "title": "With Chomp selected, hold a card near the Island to make him drool. Pull it back to tease him."
     },
     {
       "key": "speed",

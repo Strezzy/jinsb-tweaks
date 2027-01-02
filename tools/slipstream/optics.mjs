@@ -67,6 +67,39 @@ function bulb(x,y){
 }
 const mint=[[0,0x00aaff,0],[.21,0x20ffd5,.35],[.55,0x5bffeb,.65],[.79,0xc2ffee,.93],[1,0xffffff,1]];
 const maps={
+  // Chomp's idle eyes and irises move independently. A dark rim merges
+  // with the cutout while the sclera stays visible just outside the glass.
+  hungryEye:texture(82,66,[[0,0x060617,0],[.07,0x060617,1],[.17,0x19162c,1],[.25,0x594a81,1],
+    [.39,0xc1baeb,1],[.64,0xf3eeff,1],[1,0xffffff,1]],(x,y)=>{
+    const r=hypot(2*x-1,2*y-1);
+    if(r>=1)return 0;
+    if(r>.80)return r>.946?.155+.082*(1-y):.07;
+    return .40+floor(14*clamp(1.1-1.2*r-.23*y))/21;
+  }),
+  hungryLid:texture(50,40,[[0,0x050413,0],[.13,0x050413,1],[.5,0x241e48,1],[1,0xab93ec,1]],(x,y)=>{
+    const u=2*x-1,v=2*y-1,r=hypot(u,v);
+    if(r>=1)return 0;
+    if(r<.68&&abs(v-.23+.58*u*u)<.067)return .95;
+    return r<.82?.25-floor(4*y)*.035:r>.91?.35:.13;
+  }),
+  hungryIris:texture(38,38,[[0,0x160936,0],[.11,0x0b0720,1],[.38,0x5221c2,1],
+    [.68,0x9a56f5,1],[.91,0xeaacff,1],[1,0xffffff,1]],(x,y)=>{
+    const u=2*x-1,v=2*y-1,r=hypot(u,v);
+    if(r>=1)return 0;
+    if(hypot(u+.33,v+.38)<.235||hypot(u-.34,v-.32)<.114)return 1;
+    if(r<.617||r>.93)return .11;
+    return .3+floor(16*y)/26;
+  }),
+  ...Object.fromEntries(['hungryLeft','hungryRight'].map((id,i)=>[id,
+    texture(62,30,[[0,0x110d24,0],[.25,0x060516,1],[.6,0x251e45,1],[1,0x9882d9,1]],(x,y)=>{
+      const u=i?1-x:x,t=y-.08-.61*u*u;
+      return t<0||t>.165+.3*sin(PI*(.86*u+.06))?0:t<.055?.88:t<.17?.55:.25;
+    })])),
+  hungryDrip:texture(24,54,glass,(x,y)=>{
+    const width=.19+.8*(1-y)**9+.47*bell((y-.838)/.12),a=(2*x-1-.083*sin(6*y))/width;
+    if(abs(a)>1||y>.98)return 0;
+    return abs(a)>.77?.88:a<-.29?.95:y>.81?.67:.47;
+  }),
   // Chomp's teeth interleave. The second and eighth pairs are longer fangs.
   jaws:texture(306,152,[[0,0x140522,0],[.055,0x25051b,1],[.35,0x781536,1],
     [.47,0xe43669,1],[.54,0xff7b8b,1],[.57,0xffb1ab,1],
@@ -252,6 +285,6 @@ const path=new URL('Slipstream.js',import.meta.url);
 const before=readFileSync(path,'utf8'), pattern=/^const materials=.*;$/m;
 assert(pattern.test(before),'Missing material declaration');
 const after=before.replace(pattern,()=>'const materials='+JSON.stringify(maps)+';');
-if(process.argv.includes('--check'))assert(before===after,'Refresh Slipstream materials');
+if(process.argv.includes('--check'))assert(before===after,'Refresh Chomp materials');
 else writeFileSync(path,after);
 console.log(Object.keys(maps).length,'textures ·',JSON.stringify(maps).length,'bytes');

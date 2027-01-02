@@ -199,10 +199,10 @@ function clean(p){
   }
 }
 
-test('Slipstream upgrades the same package in Animations with its own ID and icon',()=>{
+test('Chomp upgrades the existing Slipstream package in Animations with its original ID',()=>{
   assert.equal(feed.packages.filter(p=>p.id===pkg.id).length,1);
   assert.equal(pkg.section,'Animations');
-  assert.equal(pkg.name,'Slipstream');
+  assert.equal(pkg.name,'Chomp');
   assert.match(pkg.version,/^1\.[0-9]+\.[0-9]+$/);
   assert.deepEqual(pkg.prefs.find(p=>p.key==='animation').options,[...names,'Random','Pick in Switcher']);
   assert.equal(pkg.prefs.find(p=>p.key==='haptics').default,false);
@@ -391,7 +391,7 @@ test('the close hook captures before removal, the release hooks check after the 
 });
 
 test('the last visible position wins when a fast swipe already moved the model offscreen',()=>{
-  const p=phone(), b=p.card({frame:[65,-650,272,570]});
+  const p=phone({prefs:{animation:'Glitch'}}), b=p.card({frame:[65,-650,272,570]});
   const root=p.make('CALayer');
   const shown=p.make('CALayer');
   shown.convertRect_toLayer_=(_,to)=>to===root?[66,21,270,540]:null;
@@ -468,7 +468,7 @@ test('rapid ordinary swipes keep the oldest card, bound work and share one mount
 });
 
 test('speed affects duration only and diagnostics are opt-in',()=>{
-  const p=phone(),b=p.card();
+  const p=phone({prefs:{animation:'Glitch'}}),b=p.card();
   b.kill();clean(p);
   assert.deepEqual(p.logs,[]);
   const baseline=groups(p,'Glitch')[0];
@@ -617,7 +617,7 @@ test('haptics stop immediately on cancellation or disabling and have a legacy fa
     clean(p);
     assert.equal(p.haptics,1);
   }
-  const old=phone({missing:['impactOccurredWithIntensity:'],prefs:{haptics:true}});
+  const old=phone({missing:['impactOccurredWithIntensity:'],prefs:{animation:'Glitch',haptics:true}});
   old.card().kill();clean(old);
   assert.equal(old.haptics,5);
   assert.ok(old.pulses.every(p=>p.strength==null));
@@ -628,7 +628,7 @@ test('haptics stop immediately on cancellation or disabling and have a legacy fa
 });
 
 test('delivered preferences apply on the next swipe even without a callback or another injection',()=>{
-  const p=phone({prefs:{diagnostics:true}}), b=p.card({committed:true});
+  const p=phone({prefs:{animation:'Glitch',diagnostics:true}}), b=p.card({committed:true});
   release(b);
   const first=groups(p,'Glitch')[0];
   p.change({animation:'Noodles',speed:'Fast',haptics:true});
@@ -1684,4 +1684,250 @@ test('Random and the in-switcher picker apply last-card timing to the resolved e
     }
     assert.equal(seen.size,2);
   }
+});
+
+test('Chomp is the new installation default, Hungry Chomp is opt-in and saved effects win',()=>{
+  const pref=key=>pkg.prefs.find(p=>p.key===key);
+  assert.equal(pref('animation').default,'Chomp');
+  assert.equal(pref('hungryChomp').title,'Hungry Chomp');
+  assert.equal(pref('hungryChomp').kind,'switch');
+  assert.equal(pref('hungryChomp').default,false);
+  for(const [prefs,expected] of [[{},'Chomp'],[{animation:null},'Chomp'],[{animation:'Glitch'},'Glitch']]){
+    const p=phone({prefs});
+    p.card().kill();
+    assert.equal(groups(p,expected).length,expected==='Chomp'?3:12);
+    clean(p);
+  }
+});
+
+// Exercise the packaged artwork and its real view hierarchy. Sample the
+// visible sprites instead of substituting a test version of the animation.
+const material=JSON.parse(pkg.script.match(/^const materials=(.*);$/m)[1]);
+function sprites(p,name){
+  const image=Buffer.from(material[name],'base64');
+  return walk(p.win).filter(v=>v.image?.equals(image));
+}
+function chompSwitcher(count=1,prefs={},options={}){
+  const p=phone({resident:true,prefs:{hungryChomp:true,...prefs},...options});
+  const host=p.make('SwitcherHost',p.win.bounds(),p.win);
+  const vc=p.controller;
+  host.nextResponder=()=>vc;
+  const cards=Array.from({length:count},(_,i)=>{
+    const b=p.card({frame:[68+i*288,141,266,578]});
+    host.addSubview_(b.container);
+    b.container.nextResponder=()=>host;
+    b.scroll.contentOffset=()=>[0,0];
+    return b;
+  });
+  const layouts=cards.map(()=>p.make('SBAppLayout'));
+  vc.appLayouts=()=>layouts;
+  vc._itemContainerForAppLayoutIfExists_=layout=>cards[layouts.indexOf(layout)]?.container;
+  const event=name=>p.invoke(vc.name,name+':',vc,true);
+  transition(p,2,'End',host);
+  event('viewDidAppear');
+  const b=cards[0];
+  function pull(y){
+    b.page.setFrame_([0,-y,266,578]);
+    b.scroll.contentOffset=()=>[0,y];
+    b.fire('scrollViewDidScroll:',b.scroll);
+  }
+  return {p,host,cards,event,b,pull};
+}
+
+test('Hungry Chomp peeks out, looks down, blinks at the user and returns to the only card',()=>{
+  const {p,event}=chompSwitcher();
+  p.tick(.38);
+  const eyes=sprites(p,'hungryEye'), irises=sprites(p,'hungryIris'),lid=sprites(p,'hungryLid')[0];
+  assert.equal(eyes.length,2);
+  assert.equal(irises.length,2);
+  assert.ok(eyes[0].center()[0]<201&&eyes[1].center()[0]>201);
+  assert.ok(!eyes[0].superview().userInteractionEnabled());
+  const height=eyes[0].frame()[3];
+  const gaze=()=>irises[0].center()[1]-eyes[0].center()[1];
+  const down=gaze();
+  assert.ok(height>8&&down>0);
+  const frames=Array.from({length:44},()=>{
+    p.tick(.03);
+    return {height:eyes[0].frame()[3]*eyes[0].alpha(),lid:lid.alpha(),y:gaze()};
+  });
+  assert.ok(frames.some(f=>f.height>.8*height&&f.y<.5*down),'looks at viewer');
+  assert.ok(frames.some(f=>f.height<.5*height&&f.lid>.8),'blinks');
+  assert.ok(gaze()>.6*down,'looks down again');
+  p.tick(3);
+  assert.equal(p.timers.length,0,'idle eyes must stop ticking');
+  assert.equal(p.haptics+p.snapshots.length,0);
+  event('viewWillDisappear');
+  clean(p);
+});
+
+test('Hungry Chomp watches multiple cards and follows their horizontal movement',()=>{
+  const {p,cards,event}=chompSwitcher(2);
+  p.tick(.38);
+  const eye=sprites(p,'hungryEye')[0],iris=sprites(p,'hungryIris')[0];
+  const x=()=>iris.center()[0]-eye.center()[0];
+  const initial=x();
+  const frames=Array.from({length:50},()=>{p.tick(.05);return x();});
+  assert.ok(frames.some(offset=>Math.abs(offset-initial)>1),'glances sideways');
+  p.tick(1);
+  const carousel=p.make('UIScrollView');
+  function move(distance){
+    carousel.contentOffset=()=>[distance,0];
+    cards.forEach(({container},i)=>container.setFrame_([68+288*i-distance,141,266,578]));
+    p.invoke(p.controller.name,'scrollViewDidScroll:',p.controller,carousel);
+    p.tick(.65); // Let the scroll settle and the eyes find the nearest card.
+    return x();
+  }
+  assert.ok(move(109)<initial&&move(182)>initial,'tracks the nearest card on either side');
+  event('viewWillDisappear');
+  clean(p);
+});
+
+test('a held pull opens the jaws and drools, pulling away closes them and brings out the angry brows',()=>{
+  const {p,b,pull,event}=chompSwitcher();
+  p.tick(.6);
+  const jaws=sprites(p,'jaws')[0];
+  const closed=jaws.frame()[3]*jaws.alpha();
+  b.fire('scrollViewWillBeginDragging:',b.scroll);
+  pull(60);p.tick(.26);
+  const partial=jaws.frame()[3]*jaws.alpha();
+  pull(154);p.tick(.33);
+  const open=jaws.frame()[3]*jaws.alpha();
+  assert.ok(closed<partial&&partial<open,'gradual reveal');
+  const drool=[...sprites(p,'hungryDrip'),...sprites(p,'bead')];
+  const visible=()=>drool.some(v=>v.alpha()>.25&&!v.isHidden());
+  assert.ok(Array.from({length:24},()=>{p.tick(.05);return visible();}).some(Boolean));
+  pull(0);p.tick(.45);
+  assert.ok(jaws.frame()[3]*jaws.alpha()<open*.15);
+  assert.ok(!visible());
+  assert.ok(sprites(p,'hungryLeft')[0].alpha()>.4);
+  assert.ok(sprites(p,'hungryRight')[0].alpha()>.4);
+  release(b);
+  assert.equal(p.haptics+p.snapshots.length,0,'teasing never dismisses a card');
+  event('viewWillDisappear');
+  clean(p);
+});
+
+test('committing a pull replaces the eyes with all three bites, including a last-card swipe',()=>{
+  for(const count of [1,2]){
+    const {p,b,pull}=chompSwitcher(count,{haptics:true});
+    p.tick(.5);
+    b.fire('scrollViewWillBeginDragging:',b.scroll);
+    pull(126);p.tick(.8);
+    assert.equal(sprites(p,'hungryEye').length,2);
+    b.container.committed=true;
+    release(b);b.kill();b.fire('prepareForReuse');
+    assert.equal(sprites(p,'hungryEye').length,0);
+    assert.equal(groups(p,'Chomp').length,3);
+    assert.equal(groups(p,'cover').length,1);
+    assert.equal(groups(p,'island')[0].animation.duration,count===1?.70:1.08);
+    clean(p);
+    assert.equal(p.haptics,7);
+    assert.equal(p.pulses.filter(v=>v.strength>.6).length,3);
+  }
+});
+
+test('the opt-in face stays out of other effects and exits promptly during an active pull',()=>{
+  for(const animation of [...names,'Random']){
+    const {p}=chompSwitcher(2,{animation,hungryChomp:animation!=='Chomp'});
+    p.tick(.4);
+    assert.equal(sprites(p,'hungryEye').length,0,animation);
+    assert.equal(p.timers.length,0);
+    clean(p);
+  }
+  for(const reason of ['preference','animation','exit','lock','dark','disabled']){
+    const {p,event,b,pull}=chompSwitcher();
+    p.tick(.45);b.fire('scrollViewWillBeginDragging:',b.scroll);pull(135);p.tick(.75);
+    assert.equal(sprites(p,'hungryEye').length,2);
+    if(reason==='preference')p.change({hungryChomp:false});
+    if(reason==='animation')p.change({animation:'Glitch'});
+    if(reason==='exit')event('viewWillDisappear');
+    if(reason==='lock')p.lock(true);
+    if(reason==='dark')p.screenOn(false);
+    if(reason==='disabled')p.toggle(false);
+    assert.equal(sprites(p,'hungryEye').length,0,reason);
+    clean(p);
+  }
+});
+
+test('empty, unsupported and rapidly reopened switchers never accumulate hungry eyes',()=>{
+  for(const [count,options] of [[0,{}],[1,{cut:null}],[1,{missing:['UIImageView']}]]){
+    const {p}=chompSwitcher(count,{},options);
+    clean(p);
+    assert.equal(sprites(p,'hungryEye').length,0);
+  }
+  const {p,event}=chompSwitcher(1,{},{resident:false});
+  for(let i=0;i<4;i++){
+    p.tick(.16);
+    assert.equal(sprites(p,'hungryEye').length,2);
+    event('viewWillDisappear');
+    event('viewDidAppear');
+  }
+  p.tick(.3);
+  assert.equal(sprites(p,'hungryEye').length,2);
+  assert.equal(p.gone.length,1,'only the reusable empty mount is registered with the host');
+  event('viewWillDisappear');
+  clean(p);
+});
+
+test('Pick in Switcher shows the face for Chomp and removes it when another effect is selected',()=>{
+  const {p,b,event}=chompSwitcher(2,{animation:'Pick in Switcher'});
+  const [toggle,...buttons]=picker(p).children;
+  const select=name=>{toggle.tap();buttons[names.indexOf(name)].tap();};
+  assert.equal(sprites(p,'hungryEye').length,0);
+  select('Chomp');p.tick(.45);
+  assert.equal(sprites(p,'hungryEye').length,2);
+  select('Glitch');
+  assert.equal(sprites(p,'hungryEye').length,0);
+  b.kill();
+  assert.equal(groups(p,'Glitch').length,12);
+  event('viewWillDisappear');
+  clean(p);
+});
+
+test('screen lock immediately removes idle eyes after their animation timers have stopped',()=>{
+  const {p}=chompSwitcher();
+  p.tick(4);
+  assert.equal(p.timers.length,0);
+  assert.equal(sprites(p,'hungryEye').length,2);
+  p.lock(true);
+  assert.equal(sprites(p,'hungryEye').length,0);
+  p.lock(false);
+  clean(p);
+});
+
+test('a full mouth continues from its held position into the first bite',()=>{
+  const {p,b,pull}=chompSwitcher();
+  p.tick(.45);
+  p.invoke(p.controller.name,'viewWillDisappear:',p.make(p.controller.name),true);
+  b.fire('scrollViewWillBeginDragging:',b.scroll);
+  pull(146);p.tick(.71);
+  const mouth=sprites(p,'jaws')[0];
+  assert.ok(mouth.alpha()>.99);
+  const [x,y]=mouth.center(),[,,w,h]=mouth.frame();
+  b.container.committed=true;
+  release(b);b.kill();
+  const track=groups(p,'jaws')[0];
+  const [,,width,height]=track.layer.view.frame();
+  for(const [path,first] of [['position.x',x],['position.y',y],['opacity',1],
+      ['transform.scale.x',w/width],['transform.scale.y',h/height]]){
+    approx(key(track,path).values[0],first);
+  }
+  clean(p);
+});
+
+test('the switcher scroll view can wake idle eyes if the controller lacks a scroll callback',()=>{
+  const {p,host,event}=chompSwitcher(2,{}, {missing:['SBFluidSwitcherViewController.scrollViewDidScroll:']});
+  p.tick(3);
+  assert.equal(p.timers.length,0);
+  const carousel=p.make('SBAppSwitcherScrollView',host.bounds(),host);
+  carousel.contentOffset=()=>[100,0];
+  const eye=sprites(p,'hungryIris')[0];
+  const x=eye.center()[0];
+  p.invoke(carousel.name,'setContentOffset:',carousel,[100,0]);
+  p.tick(.15);
+  assert.ok(eye.center()[0]<x);
+  p.tick(1);
+  assert.equal(p.timers.length,0);
+  event('viewWillDisappear');
+  clean(p);
 });
