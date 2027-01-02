@@ -10,7 +10,7 @@ import { inflateSync } from 'node:zlib';
 const feed = JSON.parse(readFileSync(new URL('../repo.json', import.meta.url), 'utf8'));
 const pkg = feed.packages.find(p => p.id === 'io.github.strezzy.bannerflux');
 const script = process.env.BANNER_FLUX_SOURCE ? readFileSync(process.env.BANNER_FLUX_SOURCE, 'utf8') : pkg.script;
-const effects = ['Soft Bounce', 'Glass Pill', 'Jelly'];
+const effects = ['Glass Pill','Jelly'];
 const combinations = [false,true].flatMap(island => effects.map(animation => ({island, animation})));
 const newEffects = ['Taffy','Water Balloon','Magnets','Slinky','Ricochet','Bubble Bath','Shockwave','Whiplash'];
 const newCombinations = [false,true].flatMap(island => newEffects.map(animation => ({island, animation})));
@@ -22,6 +22,10 @@ const bridge = {
 };
 const object = methods => Object.assign(Object.create(bridge), methods);
 const rgba = (...components) => object({components, CGColor: () => components});
+const image = (data, mode=0) => object({
+  data, bytes:data.bytes, template:mode===2, renderingMode:()=>mode,
+  imageWithRenderingMode_: next => image(data,next)
+});
 const font = size => object({pointSize: () => size, lineHeight: () => size+2});
 const animation = path => object({
   path,
@@ -33,7 +37,7 @@ const animation = path => object({
 export const walk = view => [view, ...view.children.flatMap(walk)];
 
 export function phone({width = 402, height = 874, cut = [138,11,126,37],
-                       host = 'SBBannerWindow', missing = [], ...overrides} = {}) {
+                       host = 'SBBannerWindow', missing = [], rtl=false, ...overrides} = {}) {
   const prefs = Object.fromEntries(pkg.prefs.filter(p => p.key).map(p => [p.key, p.default]));
   Object.assign(prefs, overrides);
   const hooks = new Map(), timers = [], logs = [], windows = [], animations = [], gone = [], shapeTimes = [];
@@ -65,7 +69,7 @@ export function phone({width = 402, height = 874, cut = [138,11,126,37],
     constructor(name, frame = [0,0,0,0]) {
       this.name = name;
       this.props = {frame, hidden:false, alpha:1, opacity:1, userInteractionEnabled:true,
-                    clipsToBounds:false, transform:[1,0,0,1,0,0], effectiveUserInterfaceLayoutDirection:0,
+                    clipsToBounds:false, transform:[1,0,0,1,0,0], effectiveUserInterfaceLayoutDirection:Number(rtl),
                     cornerRadius:0, shadowOpacity:0, backgroundHidden:false};
       this.children = [];
       this.animations = new Map();
@@ -131,7 +135,7 @@ export function phone({width = 402, height = 874, cut = [138,11,126,37],
   }
   Object.assign(View.prototype, bridge);
   for (const key of ('frame hidden alpha opacity opaque shadowOpacity borderWidth borderColor cornerRadius cornerConfiguration backgroundColor backgroundHidden ' +
-    'clipsToBounds transform userInteractionEnabled autoresizingMask overrideUserInterfaceStyle text textColor textAlignment font image ' +
+    'clipsToBounds transform userInteractionEnabled autoresizingMask overrideUserInterfaceStyle text textColor textAlignment font image tintColor ' +
     'adjustsFontSizeToFitWidth minimumScaleFactor effectiveUserInterfaceLayoutDirection ' +
     'windowLevel fillColor strokeColor path lineWidth numberOfLines maximumNumberOfSecondaryTextLines').split(' ')) {
     View.prototype[key] = function() { return this.props[key]; };
@@ -170,11 +174,11 @@ export function phone({width = 402, height = 874, cut = [138,11,126,37],
     NSData: {alloc: () => object({
       initWithBase64EncodedString_options_: base64 => object({base64,bytes:Buffer.from(base64,'base64')})
     })},
-    UIImage: {_applicationIconImageForBundleIdentifier_format_scale_: () => object({}),
-              imageWithData_: data => object({data,bytes:data.bytes})},
+    UIImage: {_applicationIconImageForBundleIdentifier_format_scale_: () => image({}),
+              imageWithData_: image},
     UIFont: {boldSystemFontOfSize_: font, systemFontOfSize_: font},
     UICornerConfiguration: {capsuleConfigurationWithMaximumRadius_: radius => object({radius})},
-    UIGlassEffect: {effectWithStyle_: () => object({kind:'glass'})},
+    UIGlassEffect: {effectWithStyle_: style => object({kind:'glass',style})},
     UIBlurEffect: {effectWithStyle_: () => object({kind:'blur'})},
     CAKeyframeAnimation: {animationWithKeyPath_: animation},
     CAAnimationGroup: {animation: () => animation()},
@@ -336,14 +340,14 @@ test('the presentation switch and animation picker default to Dynamic Island and
   assert.match(presentation.title, /Classic Notification.*Dynamic Island/);
   assert.equal(presentation.default, true);
   assert.equal(effect.kind, 'choice');
-  assert.deepEqual(effect.options, [...effects,...newEffects]);
+  assert.deepEqual(effect.options, [...effects,...newEffects,'Random']);
   assert.equal(effect.default, 'Jelly');
   const fade = pkg.prefs.find(p => p.key === 'fadeIsland');
   assert.equal(fade.kind,'switch');
   assert.equal(fade.default,true);
 });
 
-test('all six combinations forward UIKit callbacks and preserve one copy of native content', () => {
+test('all four Glass Pill and Jelly combinations forward UIKit callbacks and preserve one copy of native content', () => {
   for (const settings of combinations) {
     const p = phone(settings), b = p.banner({lines:1});
     b.show();
@@ -691,7 +695,7 @@ const track = (entry,path) => entry.animation.tracks.find(t => t.path === path);
 function close(value, target) {
   assert.ok(Math.abs(value-target)<1e-6, value + ' vs ' + target);
 }
-function checkBubble(entry, cut, reverse=false, jelly=true) {
+function checkBubble(entry, cut, reverse=false) {
   const {view} = entry.layer;
   const [x,y,w,h] = view.frame();
   const xs = track(entry,'position.x'), ys = track(entry,'position.y');
@@ -719,7 +723,7 @@ function checkBubble(entry, cut, reverse=false, jelly=true) {
   close(xs.values.at(big)-widths.at(big)/2,x);
   close(widths.at(big),w);
   close(heights.at(big),h);
-  if (!reverse && jelly) {
+  if (!reverse) {
     assert.equal(entry.animation.duration,classicDrops.Jelly[0]);
     assert.ok(roll);
     close(roll.values[0],0);
@@ -730,7 +734,6 @@ function checkBubble(entry, cut, reverse=false, jelly=true) {
 }
 
 const classicDrops = {
-  'Soft Bounce': [.68, [-146,-125,-71,-8,33,39,14,-10,-14,-5,6,8,2,-2,-1,0]],
   'Glass Pill': [.74, [-72,-69,-49,-10,21,25,9,-6,-7,-1,4,2,-1,0,0]],
   Jelly: [1.18, [-108,-94,-47,15,33,16,-5,-10,-3,6,8,3,-2,-3,0,2,1,0,-.5,0,0]]
 };
@@ -860,14 +863,14 @@ for (const settings of combinations) {
       assert.equal(motion(p).length, island ? 1 : 0);
       assert.equal(drops.length, island ? 0 : 1);
       if (island) {
-        checkBubble(motion(p)[0],cut,false,animation !== 'Soft Bounce');
+        checkBubble(motion(p)[0],cut);
         assert.equal(motion(p)[0].layer.view.frame()[3],82);
         assert.deepEqual(track(motion(p,'reveal')[0],'opacity').values.slice(0,2),[0,0]);
       } else {
         const [duration,values] = classicDrops[animation];
         assert.equal(drops[0].animation.duration, duration);
         assert.deepEqual(drops[0].animation.values, values);
-        assert.equal(motion(p,'scale.x').length, animation === 'Soft Bounce' ? 0 : 1);
+        assert.equal(motion(p,'scale.x').length,1);
         assert.equal(motion(p,'rotation.z').length, animation === 'Jelly' ? 1 : 0);
       }
       p.tick(1.5);
@@ -907,7 +910,7 @@ test('Island Glass Pill and Jelly have identical entrances and different exits',
       p.tick(1.5);
       assert.equal(shards(p).length,0);
       const [entry] = motion(p);
-      assert.equal(entry.animation.duration, animation==='Soft Bounce' ? .68 : 1.18);
+      assert.equal(entry.animation.duration,1.18);
       profiles[animation] = p.animations.map(({key,at,animation:a}) =>
         [key,at,a.duration,(a.tracks || [a]).map(t => [t.path,t.values,t.times,t.duration])]);
       if (sample) p.tick(1);
@@ -918,7 +921,6 @@ test('Island Glass Pill and Jelly have identical entrances and different exits',
       idle(p);
     }
     assert.deepEqual(profiles['Glass Pill'],profiles.Jelly);
-    assert.notDeepEqual(profiles['Soft Bounce'],profiles.Jelly);
   }
 });
 
@@ -1052,7 +1054,7 @@ test('changing presentation, animation or height on an existing notification nev
   b.platter.setFrame_([0,0,378,174]);
   b.fire('viewDidLayoutSubviews');
   assert.deepEqual(motion(p)[0].layer.view.frame(),[12,11,378,225]);
-  p.change({animation:'Soft Bounce'});
+  p.change({animation:'Taffy'});
   assert.equal(p.win.children.length,2);
   p.change({island:false});
   assert.equal(p.win.children.length,1);
@@ -1171,19 +1173,27 @@ test('only native container edges are suppressed and existing values are restore
   }
 });
 
-test('legacy animation settings cannot override either new control',()=>{
+test('saved Soft Bounce, unknown and absent selections fall back to Jelly in both presentations',()=>{
   assert.ok(!pkg.prefs.some(p=>p.key==='style'));
-  const p=phone({style:'Dynamic Island',island:0,animation:'Soft Bounce'}), b=p.banner();
-  b.show();
-  assert.equal(motion(p).length,0);
-  assert.equal(motion(p,'translation.y')[0].animation.duration,.68);
-  b.hide();
-  idle(p);
-  const q=phone({style:'Dynamic Island',island:undefined,animation:undefined}), c=q.banner();
-  c.show();
-  checkBubble(motion(q)[0],[138,11,126,37]);
-  c.hide();
-  idle(q);
+  for (const animation of ['Soft Bounce','Unknown',undefined]) for (const island of [0,undefined]) {
+    const p=phone({style:'Dynamic Island',island,animation}), b=p.banner();
+    b.show();
+    if (island===0) {
+      assert.equal(motion(p).length,0);
+      const [drop]=motion(p,'translation.y');
+      assert.equal(drop.animation.duration,classicDrops.Jelly[0]);
+      assert.deepEqual(drop.animation.values,classicDrops.Jelly[1]);
+      assert.equal(motion(p,'rotation.z').length,1);
+    } else {
+      checkBubble(motion(p)[0],[138,11,126,37]);
+    }
+    p.tick(1.4);
+    b.hide();restored(b);idle(p);
+    p.change({test:true});
+    assert.ok(walk(p.windows[1]).some(v=>v.name==='UILabel' && v.text().includes('Jelly')));
+    idle(p);
+    assert.equal(shards(p).length,0);
+  }
 });
 
 test('changing either control during a preview cancels its old exit and shard preparation',()=>{
@@ -1194,7 +1204,7 @@ test('changing either control during a preview cancels its old exit and shard pr
   assert.equal(p.windows.at(-1).isHidden(),true);
   p.change({test:false});
   p.tick(.09);
-  p.change({animation:'Soft Bounce'});
+  p.change({animation:'Jelly'});
   assert.equal(p.windows.at(-1).isHidden(),true);
   idle(p);
   assert.equal(shards(p).length,0);
@@ -1226,29 +1236,31 @@ test('swiping during Island Jelly unwinds the current tilt without snapping to f
   idle(p);
 });
 
-test('compact headers straddle the measured cutout and messages keep the full center row', () => {
+// The native icon scales around its center, whereas the preview sizes its image view.
+function visibleIconFrame(v,win) {
+  const [x,y,w,h]=v.convertRect_toView_(v.bounds(),win);
+  const [sx,,,sy]=v.transform();
+  return [x+w*(1-sx)/2,y+h*(1-sy)/2,w*sx,h*sy];
+}
+
+test('compact titles and messages share a leading edge beside the icon in both directions', () => {
   for (const rtl of [false,true]) for (const width of [375,393,402,430]) {
     const cut=[(width-126)/2+3,11,126,37];
-    const p=phone({width,cut}), b=p.banner({lines:1});
+    const p=phone({width,cut,rtl}), b=p.banner({lines:1});
     const group=p.make('UIView',[36,7,width-94,60],b.content);
     group.addSubview_(b.title);group.addSubview_(b.body);
-    b.content.setEffectiveUserInterfaceLayoutDirection_(Number(rtl));
     for (const v of [b.root,group,b.platter]) v.setClipsToBounds_(true);
     b.show();
     const frame=v=>v.convertRect_toView_(v.bounds(),p.win);
     const check=()=>{
       const [x,y,w,h]=frame(motion(p)[0].layer.view);
       assert.deepEqual([x,y,w,h],[12,11,width-24,82]);
-      const [tx,ty,tw,th]=frame(b.title), [dx,dy,dw]=frame(b.date);
-      const [ix,iy,iw,ih]=frame(b.icon);
-      close(iw*b.icon.transform()[0],25);
-      close(iy+ih/2,ty+th/2);
-      close(dy,ty);
-      assert.ok(rtl ? ix+iw/2>tx+tw : ix+iw/2<tx);
-      const [firstEnd,lastStart]=rtl?[dx+dw,tx]:[tx+tw,dx];
-      assert.ok(firstEnd<=cut[0]-6 && lastStart>=cut[0]+cut[2]+6);
-      assert.deepEqual(frame(b.body),[x+20,y+cut[3]+6,w-40,23]);
-      assert.equal(b.body.textAlignment(),1);
+      const slot=(left,top,width,height)=>[x+(rtl?w-left-width:left),y+top,width,height];
+      assert.deepEqual(visibleIconFrame(b.icon,p.win),slot(19,23,42,42));
+      assert.deepEqual(frame(b.title),slot(72,cut[3],w-72-24-68-8,19));
+      assert.deepEqual(frame(b.date),slot(w-24-68,cut[3],68,19));
+      assert.deepEqual(frame(b.body),slot(72,cut[3]+19,w-98,20));
+      assert.equal(b.body.textAlignment(),rtl?2:0);
       assert.equal(b.title.textAlignment(),rtl?2:0);
       assert.equal(b.date.textAlignment(),rtl?0:2);
       assert.ok(b.title.adjustsFontSizeToFitWidth());
@@ -1266,21 +1278,25 @@ test('compact headers straddle the measured cutout and messages keep the full ce
   }
 });
 
-test('compact preview and live notification share the same header and centered body slots', () => {
-  const p=phone(), b=p.banner({lines:1});
-  const q=phone();
-  b.show();q.change({test:true});
-  const labels=walk(q.windows[1]).filter(v=>v.name==='UILabel');
-  const expected=[b.title,b.date,b.body];
-  assert.equal(labels.length,3);
-  assert.equal(labels[1].text(),'now');
-  labels.forEach((label,i)=>{
-    const native=expected[i];
-    assert.equal(label.textAlignment(),native.textAlignment());
-    assert.deepEqual(label.convertRect_toView_(label.bounds(),q.windows[1]),
-      native.convertRect_toView_(native.bounds(),p.win));
-  });
-  b.hide();idle(p);idle(q);
+test('compact preview and live notification share icon, title, date and message geometry in LTR and RTL', () => {
+  for (const rtl of [false,true]) {
+    const p=phone({rtl}), b=p.banner({lines:1});
+    const q=phone({rtl});
+    b.show();q.change({test:true});
+    const preview=walk(q.windows[1]);
+    const icon=preview.find(v=>v.name==='UIImageView' && !v.image()?.bytes);
+    assert.deepEqual(visibleIconFrame(icon,q.windows[1]),visibleIconFrame(b.icon,p.win));
+    const labels=preview.filter(v=>v.name==='UILabel');
+    assert.equal(labels.length,3);
+    for (const [native,pattern] of [[b.title,/^Messages$/],[b.date,/^now$/],[b.body,/Test notification/i]]) {
+      const label=labels.find(v=>pattern.test(v.text()));
+      assert.ok(label,native.name);
+      assert.equal(label.textAlignment(),native.textAlignment());
+      assert.deepEqual(label.convertRect_toView_(label.bounds(),q.windows[1]),
+        native.convertRect_toView_(native.bounds(),p.win));
+    }
+    b.hide();restored(b);idle(p);idle(q);
+  }
 });
 
 test('long compact messages gain height on tap and shatter from the updated silhouette', () => {
@@ -1288,14 +1304,14 @@ test('long compact messages gain height on tap and shatter from the updated silh
     const p=phone({animation:'Glass Pill'}), b=p.banner({lines:6,reentrant:true});
     b.show();p.tick(.5);
     const shell=motion(p)[0].layer.view;
-    assert.equal(shell.frame()[3],95);
+    assert.equal(shell.frame()[3],98);
     b.fire('_handleTapOnView:',b.look);
     assert.equal(taps(b).length,0);
-    assert.equal(shell.frame()[3],167);
-    assert.deepEqual(b.body.convertRect_toView_(b.body.bounds(),p.win),[32,54,338,108]);
+    assert.equal(shell.frame()[3],170);
+    assert.deepEqual(b.body.convertRect_toView_(b.body.bounds(),p.win),[84,67,280,108]);
     if (collapse) {
       p.change({expand:false});
-      assert.equal(shell.frame()[3],95);
+      assert.equal(shell.frame()[3],98);
       assert.equal(b.body.frame()[3],36);
     }
     p.tick(1);
@@ -1318,7 +1334,7 @@ test('attachments, additional labels and large headers retain native layout', ()
   }
 });
 
-const fades=p=>p.windows.flatMap(walk).filter(v=>v.name==='UIImageView' && v.image()?.bytes);
+const fades=p=>p.windows.flatMap(walk).filter(v=>v.name==='UIImageView' && v.image()?.bytes && !v.image().template);
 test('the fade blends smoothly to fully transparent edges on both sides and below', () => {
   const p=phone();
   p.change({test:true});
@@ -1385,16 +1401,20 @@ test('fade stays absent on Classic, unsupported displays, opt-out or missing ima
   }
 });
 
-test('native wrappers without text alignment use measured widths, centered below the Island', () => {
-  const p=phone(), b=p.banner({lines:1});
-  for (const v of [b.date,b.body]) v.setTextAlignment_=undefined;
-  b.show();
-  const [x,y,w]=b.body.convertRect_toView_(b.body.bounds(),p.win);
-  assert.equal(x+w/2,201);
-  assert.equal(y,54);
-  assert.ok(w<338);
-  assert.equal(b.date.frame()[0]+b.date.frame()[2],378-18);
-  b.hide();restored(b);idle(p);
+test('native wrappers without alignment controls use measured widths at the correct edges', () => {
+  for (const rtl of [false,true]) {
+    const p=phone({rtl}), b=p.banner({lines:1});
+    for (const v of [b.title,b.date,b.body]) v.setTextAlignment_=undefined;
+    b.show();
+    const [x,y,w]=b.body.convertRect_toView_(b.body.bounds(),p.win);
+    assert.equal(rtl?x+w:x,rtl?402-12-72:12+72);
+    assert.equal(y,67);
+    assert.ok(w<280);
+    const [tx,,tw]=b.title.frame(), [dx,,dw]=b.date.frame();
+    assert.equal(rtl?tx+tw:tx,rtl?378-72:72);
+    assert.equal(rtl?dx:dx+dw,rtl?24:378-24);
+    b.hide();restored(b);idle(p);
+  }
 });
 
 test('a collapsed icon or late attachment releases compact layout before the next native pass', () => {
@@ -1488,7 +1508,7 @@ for (const settings of newCombinations) {
       assert.equal(shards(p).length,0);
     }
     oneBanner(live,b);
-    assert.equal(b.body.textAlignment(),island ? 1 : b.original.get(b.body).textAlignment);
+    assert.equal(b.body.textAlignment(),island ? 0 : b.original.get(b.body).textAlignment);
     assert.equal(walk(live.win).filter(v=>v.name.endsWith('Label')).length,3);
     const labels=walk(preview.windows[1]).filter(v=>v.name==='UILabel');
     assert.ok(labels.some(l=>l.text().includes(animation)));
@@ -1606,7 +1626,7 @@ test('all new effects retain tap-to-expand and open the original notification on
     b.fire('_handleTapOnView:',b.look);
     assert.equal(taps(b).length,0);
     assert.ok(b.look.maximumNumberOfSecondaryTextLines()>=6);
-    if (settings.island) assert.equal(motion(p)[0].layer.view.frame()[3],167);
+    if (settings.island) assert.equal(motion(p)[0].layer.view.frame()[3],170);
     b.fire('_handleTapOnView:',b.look);
     assert.equal(taps(b).length,1);
     assert.ok(taps(b)[0].args[0]===b.look);
@@ -1770,5 +1790,151 @@ test('the new Island shells stay on screen at 120 Hz for compact and taller noti
       }
     }
     idle(p);
+  }
+});
+
+const rotationEffects=[...effects,...newEffects];
+const includeKey=name=>'random'+name.replaceAll(' ','');
+const includeOnly=(...names)=>Object.fromEntries(rotationEffects.map(n=>[includeKey(n),names.includes(n)]));
+
+// Identify the chosen effect by what was presented, without exposing internal state.
+function nextLive(p){
+  const cursor=p.animations.length, b=p.banner({lines:1});
+  b.show();p.tick(1.4);b.hide();
+  const keys=p.animations.slice(cursor).map(a=>a.key);
+  restored(b);idle(p);
+  const signatures=['taffy','drop','magnet','spring','trail','bubble','ring','wave'];
+  const matches=signatures.flatMap((key,i)=>keys.includes('bannerflux.'+key)?[newEffects[i]]:[]);
+  if(matches.length){
+    assert.equal(matches.length,1);
+    assert.ok(keys.includes('bannerflux.depart'));
+    return matches[0];
+  }
+  if(keys.includes('bannerflux.fracture')){
+    assert.equal(keys.filter(k=>k==='bannerflux.fracture').length,24);
+    return 'Glass Pill';
+  }
+  assert.ok(p.animations.slice(cursor).some(a=>a.animation.duration===1.18));
+  return 'Jelly';
+}
+function nextPreview(p,value){
+  p.change({test:value});
+  const line=walk(p.windows[1]).find(v=>v.name==='UILabel' && /^Test notification/.test(v.text()));
+  assert.ok(line);
+  const name=line.text().split('·').at(-1).trim();
+  idle(p);
+  return name;
+}
+test('Random offers a distinct, enabled switch for each supported animation',()=>{
+  const controls=pkg.prefs.filter(k=>k.key?.startsWith('random'));
+  assert.equal(controls.length,rotationEffects.length);
+  for(const effect of rotationEffects){
+    const setting=controls.find(v=>v.key===includeKey(effect));
+    assert.equal(setting.kind,'switch');
+    assert.ok(setting.title.includes(effect) && setting.title.includes('Random'));
+    assert.equal(setting.default,true);
+  }
+  assert.ok(!JSON.stringify(pkg.prefs).includes('Soft Bounce'));
+});
+test('Random visits all ten effects once per shuffle without repeats at round boundaries',()=>{
+  for(const island of [true,false]) for(const preview of [true,false]){
+    const p=phone({animation:'Random',island});
+    const sequence=Array.from({length:30},(_,i)=>preview?nextPreview(p,i%2===0):nextLive(p));
+    for(let i=1;i<sequence.length;i++)assert.notEqual(sequence[i],sequence[i-1]);
+    for(let i=0;i<sequence.length;i+=10)assert.deepEqual(new Set(sequence.slice(i,i+10)),new Set(rotationEffects));
+    assert.notDeepEqual(sequence.slice(0,10),sequence.slice(10,20));
+  }
+});
+test('Jelly and Ricochet alternate even with preview tests, repeated callbacks and cancelled swipes',()=>{
+  for(const island of [true,false]){
+    const p=phone({island,animation:'Random',...includeOnly('Jelly','Ricochet')});
+    const first=nextLive(p);
+    assert.ok(['Jelly','Ricochet'].includes(first));
+    const second=first==='Jelly'?'Ricochet':'Jelly';
+    assert.ok([first,second].includes(nextPreview(p,true)));
+    p.lock(true);
+    const blocked=p.banner();blocked.show();blocked.hide();
+    p.lock(false);
+    const b=p.banner({lines:1}),cursor=p.animations.length;
+    b.platter.setFrame_([0,0,0,0]);b.fire('viewWillAppear:',true);b.fire('viewIsAppearing:',true);
+    b.platter.setFrame_(b.look.bounds());b.fire('viewDidLayoutSubviews');b.fire('viewDidAppear:',true);
+    p.tick(.17);
+    const started=p.animations.slice(cursor);
+    assert.equal(started.some(a=>a.key==='bannerflux.trail'),second==='Ricochet');
+    p.change({fadeIsland:false});p.change({fadeIsland:true});
+    b.fire('viewWillDisappear:',true);p.tick(.04);b.fire('viewDidAppear:',true);
+    p.change({island:!island});p.change({island});
+    p.tick(1.4);b.hide();restored(b);idle(p);
+    assert.equal(nextLive(p),first);
+    assert.equal(nextLive(p),second);
+  }
+});
+test('rotation changes apply to the next banner and preserve the current Glass Pill exit',()=>{
+  for(const island of [true,false]){
+    const p=phone({island,animation:'Random',...includeOnly('Glass Pill')});
+    const b=p.banner({lines:1});b.show();p.tick(.3);
+    p.change(includeOnly('Ricochet'));
+    p.tick(1.2);b.hide();
+    assert.equal(shards(p).length,24);
+    restored(b);idle(p);
+    assert.equal(nextLive(p),'Ricochet');
+    assert.equal(nextLive(p),'Ricochet');
+    p.change(includeOnly());
+    assert.equal(nextLive(p),'Jelly');
+    p.change({animation:'Taffy'});
+    assert.equal(nextLive(p),'Taffy');
+    p.change({animation:'Random',...includeOnly('Taffy','Jelly')});
+    assert.equal(nextLive(p),'Jelly');
+    p.change({...includeOnly('Jelly','Whiplash'),randomJelly:1,randomTaffy:0});
+    assert.equal(nextLive(p),'Whiplash');
+    assert.equal(nextLive(p),'Jelly');
+  }
+});
+
+const tints=p=>p.windows.flatMap(walk).filter(v=>v.name==='UIImageView' && v.image()?.template);
+test('Island tint is strongest at the top and clears completely over the glass',()=>{
+  const p=phone({fadeIsland:false});
+  const b=p.banner({lines:1});b.show();
+  const [tint]=tints(p);
+  assert.equal(tints(p).length,1);
+  assert.equal(tint.userInteractionEnabled(),false);
+  assert.equal(tint.autoresizingMask(),18);
+  assert.deepEqual(tint.frame(),[0,0,378,82]);
+  assert.deepEqual(tint.tintColor().components,[.1,.86,.29,.86]);
+  const glass=tint.parent.children.find(v=>v.name==='UIVisualEffectView');
+  assert.equal(glass.effect.style,1);
+  assert.equal(tint.parent.clipsToBounds(),true);
+  const png=tint.image().bytes, h=png.readUInt32BE(20);
+  assert.equal(png.readUInt32BE(16),1);
+  assert.equal(png[25],4);
+  const raw=inflateSync(png.subarray(41,41+png.readUInt32BE(33)));
+  const alpha=Array.from({length:h},(_,i)=>{assert.equal(raw[3*i],0);return raw[3*i+2];});
+  assert.equal(alpha[0],255);
+  assert.ok(alpha[Math.floor(h/2)]>80 && alpha[Math.floor(h/2)]<190);
+  assert.ok(alpha.every((v,i)=>!i||v<=alpha[i-1]));
+  assert.ok(new Set(alpha).size>40);
+  assert.equal(alpha.at(-1),0);
+  assert.equal(fades(p).length,0);
+  p.change({fadeIsland:true});assert.equal(fades(p).length,1);
+  assert.equal(tints(p)[0],tint);
+  b.hide();idle(p);
+  const other=p.banner({app:'com.apple.mobilemail'});other.show();
+  assert.equal(tints(p)[0].image(),tint.image());
+  assert.deepEqual(tints(p)[0].tintColor().components,[.04,.55,1,.86]);
+  other.hide();idle(p);
+  p.change({test:true});
+  assert.equal(tints(p)[0].image(),tint.image());
+  assert.deepEqual(tints(p)[0].tintColor().components,[.1,.86,.29,.86]);
+  idle(p);
+});
+test('Island keeps its gradient on blur fallback, Classic keeps its original material',()=>{
+  for(const opts of [{island:false},{cut:null},{missing:['UIGlassEffect']},{missing:['NSData']}]){
+    const p=phone(opts),b=p.banner({lines:1});
+    b.show();
+    const base=walk(p.win).find(v=>v.name==='UIVisualEffectView');
+    assert.equal(tints(p).length,Number(opts.missing?.includes('UIGlassEffect')||false));
+    if(opts.island===false || opts.cut===null)assert.equal(base.effect.style,0);
+    if(opts.missing?.includes('UIGlassEffect'))assert.equal(base.effect.kind,'blur');
+    readable(b);b.hide();restored(b);idle(p);
   }
 });

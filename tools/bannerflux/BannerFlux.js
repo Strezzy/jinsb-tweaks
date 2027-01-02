@@ -1,4 +1,4 @@
-// Banner Flux 0.1.12 • Strezzy / JinSB
+// Banner Flux 0.1.13 • Strezzy / JinSB
 // SPDX-License-Identifier: GPL-3.0-only
 // Only decorates an existing, visible banner. iOS owns all notification data,
 // delivery, dismissal, gestures and navigation. The preview uses synthetic text.
@@ -35,9 +35,41 @@ function fromIsland(){
   return value==null || !!value;
 }
 const motionNames=['Taffy','Water Balloon','Magnets','Slinky','Ricochet','Bubble Bath','Shockwave','Whiplash'];
+const effects=['Glass Pill','Jelly',...motionNames];
 function animation(){
   const value=pref('animation');
-  return value==='Soft Bounce'||value==='Glass Pill'||motionNames.includes(value)?value:'Jelly';
+  return value==='Random'||effects.includes(value)?value:'Jelly';
+}
+// Keep the picker value separate from the effect assigned to this banner.
+// Only an accepted alert takes a turn. Test previews have their own bag.
+const liveRotation={}, previewRotation={};
+function chooseEffect(choice,rotation){
+  if(choice!=='Random'){
+    rotation.key=null;
+    rotation.last=choice;
+    return choice;
+  }
+  const pool=effects.filter(name=>{
+    const on=pref('random'+name.replace(/ /g,''));
+    return on==null || !!on;
+  });
+  if(!pool.length)pool.push('Jelly');
+  const key=pool.join('|');
+  if(rotation.key!==key || !rotation.bag.length){
+    for(let i=pool.length-1;i>0;i--){
+      const j=Math.floor(Math.random()*(i+1));
+      [pool[i],pool[j]]=[pool[j],pool[i]];
+    }
+    rotation.key=key;
+    rotation.bag=pool;
+  }
+  const bag=rotation.bag, end=bag.length-1;
+  if(end>0 && bag[end]===rotation.last){
+    const j=Math.floor(Math.random()*end);
+    [bag[end],bag[j]]=[bag[j],bag[end]];
+  }
+  rotation.last=bag.pop();
+  return rotation.last;
 }
 // Both Jelly entrances use the same compression, recoil and alternating roll.
 // Only the classic banner translates down from above the screen.
@@ -48,8 +80,7 @@ const jelly={
   roll:[0,.018,.045,.052,.012,-.054,-.062,-.016,.036,.045,.012,-.027,-.03,-.005,.018,.015,-.004,-.01,.001,.004,0]
 };
 function animate(view,mode) {
-  const glass=mode==="Glass Pill";
-  const duration=mode==="Jelly"?jelly.duration:glass ? .74:.68;
+  const duration=mode==="Jelly"?jelly.duration:.74;
   function track(path,values) {
     const a=cls("CAKeyframeAnimation").animationWithKeyPath_("transform."+path);
     a.setValues_(values);
@@ -61,13 +92,10 @@ function animate(view,mode) {
     track("scale.x",jelly.width);
     track("scale.y",jelly.height);
     track("rotation.z",jelly.roll);
-  } else if(glass){
+  } else {
     track("translation.y",[-72,-69,-49,-10,21,25,9,-6,-7,-1,4,2,-1,0,0]);
     track("scale.x",[.31,.26,.35,.68,1.036,.99,.88,.91,1.012,1.018,.976,.99,1.006,1,1]);
     track("scale.y",[.43,.56,1.16,1.29,.76,.83,1.15,1.1,.95,.94,1.04,1.02,.99,1,1]);
-  } else {
-    track("translation.y",[-146,-125,-71,-8,33,39,14,-10,-14,-5,6,8,2,-2,-1,0]);
-    track("scale.y",[1,1.03,1.08,1.09,.94,.89,.99,1.05,1.03,1,.97,.98,1,1.01,1,1]);
   }
 }
 
@@ -132,6 +160,27 @@ function roundSurface(view,radius){
   view.setClipsToBounds_(true);
   view.layer().setCornerRadius_(radius);
 }
+// One 1 x 65 alpha ramp, tinted with the current app's color. Stretch it
+// with the shell on expansion. The last row exposes the glass completely.
+const tintRamp='iVBORw0KGgoAAAANSUhEUgAAAAEAAABBCAQAAAC6RAZuAAAAgUlEQVR42oXCIQwBAQBA0X/szGa7zXZBEBTlkiRJmnZN00RRE0VRvChqonZNunbpkqIIgmBmvk1QvT2UP9/4wic+8I43vOIFz1hhiQWeMMcjHnCPO8xwixtc4wqXuMA5znCKKU5wjCMc4gAT7GMPu9jBGNsYYQub2MAQ61jD4JvfD+VnYjTneTn3AAAAAElFTkSuQmCC';
+let rampImage=null;
+function imageFromData(encoded){
+  const data=cls('NSData').alloc().initWithBase64EncodedString_options_(encoded,0);
+  return data && cls('UIImage').imageWithData_(data);
+}
+function glassTint(shell,rgb,w,h){
+  if(!rampImage){
+    const img=imageFromData(tintRamp);
+    if(!can(img,'imageWithRenderingMode:'))return null;
+    rampImage=img.imageWithRenderingMode_(2);
+  }
+  if(!rampImage)return null;
+  const v=cls('UIImageView').alloc().initWithImage_(rampImage);
+  v.setUserInteractionEnabled_(false);v.setFrame_([0,0,w,h]);v.setAutoresizingMask_(18);
+  v.setTintColor_(rgba(rgb,.86));
+  shell.addSubview_(v);
+  return v;
+}
 function pane(f,rgb,radius,bright=false,anchored=false) {
   const w=f[2], h=f[3], shell=box(f);
   roundSurface(shell,radius);
@@ -143,7 +192,7 @@ function pane(f,rgb,radius,bright=false,anchored=false) {
       return K.capsuleConfigurationWithMaximumRadius_(radius);
   });
   const glass=cls('UIGlassEffect');
-  const effect=(corners && can(glass,'effectWithStyle:') && action(()=>glass.effectWithStyle_(0)))
+  const effect=(corners && can(glass,'effectWithStyle:') && action(()=>glass.effectWithStyle_(anchored?1:0)))
     || action(()=>cls('UIBlurEffect').effectWithStyle_(bright?1:2));
   if(effect){
     const base=cls('UIVisualEffectView').alloc().initWithEffect_(effect);
@@ -155,14 +204,21 @@ function pane(f,rgb,radius,bright=false,anchored=false) {
     }
   }
   const paper=bright?[.98,.99,1]:[.035,.045,.085];
-  shell.setBackgroundColor_(rgba(paper,effect ? (anchored ? .15 : .50) : .98));
+  shell.setBackgroundColor_(rgba(paper,effect ? (anchored ? .035 : .50) : .98));
   function wash(c,a) {
     const v=box([0,0,w,h]);v.setBackgroundColor_(rgba(c,a));v.setAutoresizingMask_(18);
     shell.addSubview_(v);return v;
   }
-  wash(paper,anchored ? .20 : (bright ? .43 : .39));
+  wash(paper,anchored ? (bright ? .2 : .16) : (bright ? .43 : .39));
+  if(anchored){
+    const layer=shell.layer();
+    if(can(layer,'setBorderColor:') && can(layer,'setBorderWidth:')){
+      layer.setBorderColor_(rgba([1,1,1],.32).CGColor());layer.setBorderWidth_(.55);
+    }
+  }
   // Pulse the tint itself. Straight highlight strips leave square edges.
-  const tint=wash(rgb,anchored ? (bright ? .31 : .46) : (bright ? .15 : .225));
+  const tint=(anchored && action(()=>glassTint(shell,rgb,w,h))) ||
+    wash(rgb,anchored ? .35 : (bright ? .15 : .225));
   keys(tint,'glint',.79,[['opacity',[.8,1,.86,.97,1]]]);
   return shell;
 }
@@ -178,15 +234,6 @@ function island(win){
 // The stationary black center and the expanding surface share window coordinates.
 const closeTime=.44;
 const wobble={duration:jelly.duration,revealTime:.76};
-const entrances={
-  'Soft Bounce':{
-    duration:.68,
-    wide:[0,.17,.49,.78,.96,1.009,.997,1,1,1,1],
-    tall:[0,.02,.14,.57,.96,1.087,.976,1.012,.998,1,1]
-  },
-  'Glass Pill':wobble,
-  Jelly:wobble
-};
 function core(parent,cut) {
   const v=box(cut);
   v.layer().setCornerRadius_(cut[3]/2);
@@ -210,8 +257,7 @@ function updateFade(o,card=o.card,cut=o.cut){
   action(()=>{
     if(!o.fade){
       if(!fadeImage){
-        const data=cls('NSData').alloc().initWithBase64EncodedString_options_(feather,0);
-        fadeImage=data && cls('UIImage').imageWithData_(data);
+        fadeImage=imageFromData(feather);
       }
       if(!fadeImage)return;
       const v=cls('UIImageView').alloc().initWithImage_(fadeImage);
@@ -229,20 +275,17 @@ function iris(v,f,duration,opacity,phase){
   keys(dark,'iris',duration,[['opacity',opacity,phase]]);
   return dark;
 }
-function morph(v,f,cut,mode,reverse=false,shade=0,tilt=0) {
-  const profile=entrances[mode], duration=reverse?closeTime:profile.duration;
+function retract(v,f,cut,shade=0,tilt=0) {
   // The top midpoint stays at the cutout even when unwinding a tilt.
-  const phase=reverse ? [0,.10,.24,.42,.62,.78,.91,1]
-                      : [0,.08,.18,.28,.39,.51,.62,.72,.82,.91,1];
-  const wide=reverse ? [1,.985,1.018,.86,.55,.22,.04,0] : profile.wide;
-  const tall=reverse ? [1,1.045,.84,.46,.16,.035,0,0] : profile.tall;
+  const phase=[0,.10,.24,.42,.62,.78,.91,1];
+  const wide=[1,.985,1.018,.86,.55,.22,.04,0];
+  const tall=[1,1.045,.84,.46,.16,.035,0,0];
   const sx=cut[2]/f[2], sy=cut[3]/f[3], edge=Number(v.layer().cornerRadius());
   const maxWidth=f[2]+Math.min(12,2*Math.max(0,f[0]-3));
   const widths=wide.map(p=>Math.min(maxWidth/f[2],sx+(1-sx)*p));
   const heights=tall.map(p=>sy+(1-sy)*p);
   const mid=cut[0]+cut[2]/2, center=f[0]+f[2]/2;
-  const dark=iris(v,f,duration,reverse?[shade,shade,Math.max(shade,.28),Math.max(shade,.78),1,1,1,1]:
-    [1,1,.93,.54,.13,.02,0,0,0,0,0],phase);
+  iris(v,f,closeTime,[shade,shade,Math.max(shade,.28),Math.max(shade,.78),1,1,1,1],phase);
   const px=wide.map(p=>mid+(center-mid)*Math.min(1,p));
   const py=heights.map(s=>cut[1]+f[3]*s*.5);
   const tracks=[
@@ -259,10 +302,9 @@ function morph(v,f,cut,mode,reverse=false,shade=0,tilt=0) {
     }
     tracks.push(['transform.rotation.z',turn,phase]);
   }
-  if(reverse)tracks.push(['opacity',[1,1,0],[0,.97,1]]);
-  keys(v,'island',duration,tracks);
-  if(reverse)v.layer().setOpacity_(0);
-  return dark;
+  tracks.push(['opacity',[1,1,0],[0,.97,1]]);
+  keys(v,'island',closeTime,tracks);
+  v.layer().setOpacity_(0);
 }
 function jellyPop(v,f,cut,letters){
   const [left,,w,h]=f, [x,top,cw,ch]=cut;
@@ -307,11 +349,11 @@ function jellyPop(v,f,cut,letters){
   ]);
   return iris(v,f,jelly.duration,[1,1,.9,.5,.14,0,0],[0,.04,.08,.135,.20,.29,1]);
 }
-function openIsland(v,f,cut,mode,content) {
+function openIsland(v,f,cut,content) {
   // Keep the original text reveal time even while Jelly continues to wobble.
-  const {duration,revealTime=duration}=entrances[mode], ramp=revealTime/duration;
+  const {duration,revealTime}=wobble, ramp=revealTime/duration;
   const letters=[['opacity',[0,0,.52,1,1],[0,.38*ramp,.49*ramp,.61*ramp,1]]];
-  const dark=entrances[mode]===wobble?jellyPop(v,f,cut,letters):morph(v,f,cut,mode);
+  const dark=jellyPop(v,f,cut,letters);
   keys(content,'reveal',duration,letters);
   return dark;
 }
@@ -935,21 +977,20 @@ function child(root,test){
   return null;
 }
 const record=vc=>records.find(x=>same(x.vc,vc));
-// Header slots stop on either side of the actual cutout. Leave the entire
-// next row available to the message, including when it grows on a tap.
-function compactRows(left,w,cut,measured=0,rtl=false){
-  const [x,,cw,ch]=cut, cy=ch/2+2;
-  const leading=rtl?left+w-x-cw:x-left, trailing=w-leading-cw;
-  // Keep the header clear of the fixed camera even on the narrow recoil.
-  if(ch<28||leading<104||trailing<70)return null;
-  const dateWidth=Math.min(84,trailing-32), h=Math.max(23,Math.ceil(measured));
+// Share the icon gutter and the text column between native and test banners.
+// The full title row starts below the sensor, leaving room for longer names.
+const textStart=72, messageWidth=w=>w-textStart-26;
+function compactRows(left,w,cut,measured=0,rtl=false,header=19){
+  const [x,,cw,ch]=cut, leading=rtl?left+w-x-cw:x-left;
+  if(ch<28||leading<76||messageWidth(w)<150)return null;
+  const h=Math.max(20,Math.ceil(measured)), row=Math.max(19,Math.ceil(header));
   const slot=(x,y,width,height)=>[rtl?w-x-width:x,y,width,height];
   return {
-    height:ch+6+h+16,
-    icon:slot(18,cy-12.5,25,25),
-    title:slot(50,cy-10.5,leading-64,21),
-    date:slot(w-18-dateWidth,cy-10.5,dateWidth,21),
-    body:[20,ch+6,w-40,h]
+    height:ch+row+h+6,
+    icon:slot(19,ch-14,42,42),
+    title:slot(textStart,ch,w-textStart-24-68-8,row),
+    date:slot(w-24-68,ch,68,row),
+    body:slot(textStart,ch+row,messageWidth(w),h)
   };
 }
 // Only reposition native, unambiguous text banners. Do not read or copy a
@@ -981,7 +1022,8 @@ function compactParts(item){
   if(!icon||!title||!date||!body)return null;
   if(old)return old;
   if(!can(body.v,'sizeThatFits:'))return null;
-  if([title,date].some(p=>read(read(p.v,'font'),'lineHeight')>23))return null;
+  parts.header=Math.max(19,...[title,date].map(p=>Number(read(read(p.v,'font'),'lineHeight'))||0));
+  if(parts.header>23)return null;
   icon.transform=read(icon.v,'transform');
   icon.center=read(icon.v,'center');
   if(!Array.isArray(icon.transform)||icon.transform.length!==6||!icon.transform.every(Number.isFinite)||
@@ -1055,7 +1097,7 @@ function positionCompact(item){
     title.v.setMinimumScaleFactor_(.75);title.v.setAdjustsFontSizeToFitWidth_(true);
   }
   move(icon,rows.icon);move(title,rows.title,rtl?2:0);
-  move(date,rows.date,rtl?0:2);move(body,rows.body,1);
+  move(date,rows.date,rtl?0:2);move(body,rows.body,rtl?2:0);
 }
 function location(item){
   const {win,platter}=item;
@@ -1173,8 +1215,8 @@ function target(item,b){
   const left=(width-b[2])/2, y=placed?f[1]:bottom+8;
   const parts=action(()=>compactParts(item));
   if(parts){
-    const h=item.expandedHeight || action(()=>parts.body.v.sizeThatFits_([b[2]-40,win.bounds()[3]])[1]);
-    const rows=Number.isFinite(h) && h>0 && h<win.bounds()[3]*.8 && compactRows(left,b[2],cut,h,parts.rtl);
+    const h=item.expandedHeight || action(()=>parts.body.v.sizeThatFits_([messageWidth(b[2]),win.bounds()[3]])[1]);
+    const rows=Number.isFinite(h) && h>0 && h<win.bounds()[3]*.8 && compactRows(left,b[2],cut,h,parts.rtl,parts.header);
     if(rows){
       parts.dx=left-(placed?f[0]:left)+b[0];
       parts.dy=cut[1]-y+b[1];
@@ -1231,7 +1273,7 @@ function begin(vc) {
   }
   show(vc,true);
 }
-function show(vc,early){
+function show(vc,early,previous=null){
   const root=read(vc,'viewIfLoaded'), win=read(root,'window');
   const p=waiting(vc);
   if(!win||!bannerHost(root,win)||asleep()){
@@ -1241,6 +1283,7 @@ function show(vc,early){
   const {id,requestKey}=identity(vc);
   const prior=record(vc);
   if(prior){
+    if(prior.id===id && prior.requestKey===requestKey)previous=prior;
     if(prior.leaving){
       if(fx && fx.owner===prior.token)disposeFx();
       early=false;
@@ -1255,7 +1298,7 @@ function show(vc,early){
     }
     forget(prior);
   }
-  const mode=animation(), anchored=fromIsland(), cut=anchored?island(win):null;
+  const choice=animation(), anchored=fromIsland(), cut=anchored?island(win):null;
   const animateNow=early && (!p || Date.now()<=p.until);
   if(cut && animateNow && p && !p.held){
     keys(root,'hold',.32,[['opacity',[0,0,1],[0,.88,1]]]);
@@ -1267,11 +1310,18 @@ function show(vc,early){
   const b=platter.bounds();
   if(!rect(b)||b[2]<145||b[3]<30)return;
   for(const older of records.slice())if(same(older.look,look))forget(older);
-  const item={vc,root,win,look,platter,id,requestKey,mode,anchored,cut,hidden:[],edges:[],token:{}};
+  const item={vc,root,win,look,platter,id,requestKey,choice,anchored,cut,hidden:[],edges:[],token:{}};
   const frame=cut && target(item,b);
   // A half-laid-out thumbnail isn't a reason to commit to a stock entrance.
   if(cut && !frame && animateNow && p)return;
   if(!frame)item.cut=null;
+  // Reattaching after a cancelled swipe or a placement change must not take
+  // another turn. In Island mode a missing cutout uses the normal iOS motion.
+  let mode;
+  if(choice==='Random' && previous)mode=previous.mode;
+  else if(choice==='Random' && anchored && !frame)mode='Jelly';
+  else mode=chooseEffect(choice,liveRotation);
+  item.mode=mode;
   item.custom=motionNames.includes(mode) && (!anchored||!!frame);
   for(const older of records.slice()){
     if(!read(older.look,'window'))forget(older);
@@ -1295,10 +1345,10 @@ function show(vc,early){
       if(item.custom)startMotion(item,frame,b);
       else{
         item.openedAt=Date.now();
-        item.iris=openIsland(item.shell,frame,cut,mode,root);
+        item.iris=openIsland(item.shell,frame,cut,root);
       }
       const token=item.token;
-      after((item.custom?popTime:entrances[mode].duration)+.02,()=>guard(()=>{
+      after((item.custom?popTime:wobble.duration)+.02,()=>guard(()=>{
         const live=records.find(r=>r.token===token);
         if(!live||live.leaving||live.superseded)return;
         endEntrance(live);layout(live);
@@ -1329,7 +1379,7 @@ function leave(vc){
   let shown=read(surface,'frame'), tilt=0;
   // A tilted layer's frame is its bounding rectangle, not its glass size.
   // Recover the unrotated dimensions so a swipe continues the current pose.
-  if(entrances[mode]===wobble && item.cut && rect(shown)){
+  if(item.cut && rect(shown)){
     const m=read(surface,'affineTransform');
     if(Array.isArray(m) && m.length===6 && m.every(Number.isFinite)){
       const b=shell.bounds(), w=b[2]*Math.hypot(m[0],m[1]), h=b[3]*Math.hypot(m[2],m[3]);
@@ -1366,10 +1416,10 @@ function leave(vc){
         shell.setFrame_(shown);
         shell.layer().setCornerRadius_(Math.min(shown[3]/2,item.radius));
       }
-      morph(shell,shell.frame(),item.cut,mode,true,Number.isFinite(shade)?shade:0,tilt);
+      retract(shell,shell.frame(),item.cut,Number.isFinite(shade)?shade:0,tilt);
     }
     // A notification dismissed before its text appeared must not flash on exit.
-    const {duration,revealTime=duration}=entrances[mode];
+    const {revealTime}=wobble;
     const visible=item.openedAt==null || (Date.now()-item.openedAt)/1000>=revealTime*.61;
     keys(root,'leave',.76,[['opacity',[visible?1:0,0,0],[0,glass ? .065 : .13,1]]]);
     item.returning=true;
@@ -1421,13 +1471,15 @@ function preview(){
   const o=stage(host,null);
   if(!o)return;
   try{
-    const mode=animation(), anchored=fromIsland(), sample=colors[cursor], rgb=sample.slice(2);
-    o.mode=mode;o.anchored=anchored;
+    const choice=animation(), mode=chooseEffect(choice,previewRotation), anchored=fromIsland();
+    const sample=colors[cursor], rgb=sample.slice(2);
+    o.choice=choice;o.anchored=anchored;
     const cut=anchored?island(host):null;
     const custom=motionNames.includes(mode) && (!anchored||!!cut);
     const width=host.bounds()[2], w=Math.min(width-24,420);
     const body=[(width-w)/2,cut?cut[1]+cut[3]+10:62,w,74];
-    const rows=cut && compactRows(body[0],w,cut);
+    const rtl=Number(read(host,'effectiveUserInterfaceLayoutDirection'))===1;
+    const rows=cut && compactRows(body[0],w,cut,0,rtl);
     const frame=rows?[body[0],cut[1],w,rows.height]:cut?bubbleFrame(cut,body):body;
     const radius=cut?Math.min(44,frame[3]/2):28;
     const card=pane(frame,rgb,radius,false,!!cut);
@@ -1437,12 +1489,12 @@ function preview(){
     if(img){
       const icon=cls('UIImageView').alloc().initWithImage_(img);
       icon.setFrame_(rows?rows.icon:[16,17,40,40]);icon.setClipsToBounds_(true);
-      icon.layer().setCornerRadius_(rows?6:10);
+      icon.layer().setCornerRadius_(10);
       lines.addSubview_(icon);
     }
     const font=cls('UIFont'), message='Test notification  ·  '+mode;
     const labels=rows?
-      [[rows.title,sample[1],14,true,0],[rows.date,'now',14,false,2],[rows.body,message,17,false,1]]:
+      [[rows.title,sample[1],15,true,rtl?2:0],[rows.date,'now',14,false,rtl?0:2],[rows.body,message,15,false,rtl?2:0]]:
       [[[left,14,w-left-12,22],sample[1],16,true],[[left,37,w-left-12,22],message,15,false]];
     for(const [bounds,s,size,bold,alignment] of labels){
       const label=cls('UILabel').new();
@@ -1450,10 +1502,10 @@ function preview(){
       label.setFont_(bold?font.boldSystemFontOfSize_(size):font.systemFontOfSize_(size));
       if(rows){
         label.setTextAlignment_(alignment);
-        if(bold && can(label,'setAdjustsFontSizeToFitWidth:')){
+        if(can(label,'setAdjustsFontSizeToFitWidth:')){
           label.setMinimumScaleFactor_(.75);label.setAdjustsFontSizeToFitWidth_(true);
         }
-        if(alignment===2)label.setAlpha_(.8);
+        if(bounds===rows.date)label.setAlpha_(.8);
       }
       lines.addSubview_(label);
     }
@@ -1468,7 +1520,7 @@ function preview(){
       playMotion(o,card,lines,frame,cut,mode,rgb);
       after(popTime+.02,()=>{if(fx===o)clearAccents(o);});
     }else if(cut){
-      openIsland(card,frame,cut,mode,lines);
+      openIsland(card,frame,cut,lines);
     }else if(!anchored)animate(card,mode);
     else keys(card,'arrive',.22,[['opacity',[0,1]]]);
     if(mode==='Glass Pill')prepare(o,frame,radius,rgb);
@@ -1491,7 +1543,7 @@ function preview(){
         }else if(exit){
           keys(lines,'letters',closeTime,[['opacity',[1,0,0],[0,.23,1]]]);
           lines.layer().setOpacity_(0);
-          morph(card,frame,exit,mode,true);
+          retract(card,frame,exit);
           after(closeTime+.02,()=>disposeFx(o));
         }else{
           keys(card,'close',.24,[['opacity',[1,.54,0]],['transform.translation.y',[0,-24,-105]]]);
@@ -1552,13 +1604,14 @@ watch('SBBacklightController','_notifyObserversDidTransitionToBacklightState:sou
 onPrefs(()=>{
   const value=!!pref('test'), changed=value!==last;last=value;
   guard(()=>{
-    if(fx && fx.preview && (fx.mode!==animation()||fx.anchored!==fromIsland()))disposeFx();
+    const choice=animation(), anchored=fromIsland();
+    if(fx && fx.preview && (fx.choice!==choice||fx.anchored!==anchored))disposeFx();
     if(fx && fx.card)updateFade(fx);
     for(const item of records.slice()){
       if(item.leaving||item.superseded)continue;
       if(pref('expand')===false && item.limit!=null){restoreLines(item,true);layout(item);}
-      if(item.mode!==animation()||item.anchored!==fromIsland()){
-        forget(item);show(item.vc,false);
+      if(item.choice!==choice||item.anchored!==anchored){
+        forget(item);show(item.vc,false,item);
       }
     }
     if(changed)preview();
