@@ -2,22 +2,35 @@
   "id": "io.github.strezzy.slipstream",
   "name": "Slipstream (Beta)",
   "author": "Strezzy",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "section": "Work in Progress, Don’t Download",
-  "description": "Swipe an app up in the App Switcher to pull its card into the Dynamic Island. An experimental JinSB adaptation inspired by Swallow by Billie. iOS handles dismissal.",
+  "description": "Swipe an app card into a reactive Dynamic Island. Six animations with synchronized haptics. Inspired by Swallow by Billie. iOS handles dismissal.",
   "prefs": [
     {
       "key": "animation",
       "kind": "choice",
       "title": "Animation",
-      "options": ["Glitch", "Genie", "Random"],
+      "options": [
+        "Glitch",
+        "Genie",
+        "Pixels",
+        "Fold",
+        "Vortex",
+        "Noodles",
+        "Random",
+        "Pick in Switcher"
+      ],
       "default": "Glitch"
     },
     {
       "key": "speed",
       "kind": "choice",
       "title": "Speed",
-      "options": ["Slow", "Normal", "Fast"],
+      "options": [
+        "Slow",
+        "Normal",
+        "Fast"
+      ],
       "default": "Normal"
     },
     {
@@ -28,11 +41,11 @@
     },
     {
       "kind": "note",
-      "title": "Test in portrait on an iPhone with a Dynamic Island. Swipe up on a single app card. A completed swipe closes the app as usual."
+      "title": "Random rotates through six effects without immediate repeats. Haptics follow each animation at the selected speed."
     },
     {
       "kind": "note",
-      "title": "Random picks either effect on each swipe. Speed changes the animation only."
+      "title": "Pick in Switcher adds an effect picker below the cards in portrait. Use it if JinSB stops sending settings. The selection lasts for this session."
     },
     {
       "key": "diagnostics",
@@ -42,7 +55,7 @@
     },
     {
       "kind": "note",
-      "title": "If you only see the normal swipe, enable diagnostics, try again and check the JinSB log for Slipstream. Logs omit app names and card contents."
+      "title": "Changes apply to the next swipe once JinSB delivers them. Diagnostics show the received choice and the effect used, without app names or card contents."
     }
   ]
 }

@@ -14,8 +14,8 @@ function phone(options={}) {
   let {cut=[(width-126)/2,11,126,37]}=options;
   const prefs=Object.fromEntries(pkg.prefs.filter(p=>p.key).map(p=>[p.key,p.default]));
   Object.assign(prefs,options.prefs);
-  const hooks=new Map(), timers=[], calls=[], logs=[], animations=[], snapshots=[], gone=[];
-  let now=0, haptics=0, notify, switched, locked=false, lit=true, seed=12345;
+  const hooks=new Map(), timers=[], calls=[], logs=[], animations=[], snapshots=[], gone=[], pulses=[];
+  let now=0, notify, switched, locked=false, lit=true, seed=12345;
   const math=Object.create(Math);
   math.random=()=>(seed=seed*16807%2147483647)/2147483647;
   function tick(seconds) {
@@ -47,6 +47,9 @@ function phone(options={}) {
     class(){return this.name;}
     isKindOfClass_(c){return c.name===this.name||c.name==='UIView'||(c.name==='UIWindow'&&this===win);}
     initWithFrame_(r){this.setFrame_(r);return this;}
+    initWithItems_(labels){this.labels=Array.from(labels);return this;}
+    setSelectedSegmentIndex_(i){this.index=i;}
+    selectedSegmentIndex(){return this.index;}
     isHidden(){return this.hidden();}
     window(){return this===win?win:this.parent?.window()??null;}
     screen(){return screen;}
@@ -99,7 +102,8 @@ function phone(options={}) {
     SBBacklightController:shared({screenIsOn:()=>lit}),
     UIScreen:{mainScreen:()=>screen},UIApplication:{sharedApplication:()=>object({keyWindow:()=>win,windows:()=>[win]})},
     UIColor:{colorWithRed_green_blue_alpha_:rgba,clearColor:()=>rgba(0,0,0,0),whiteColor:()=>rgba(1,1,1,1),blackColor:()=>rgba(0,0,0,1)},
-    UIImpactFeedbackGenerator:{alloc:()=>object({initWithStyle_(style){this.style=style;return this;},prepare(){},impactOccurred(){haptics++;}})},
+    UIImpactFeedbackGenerator:{alloc:()=>object({initWithStyle_(style){this.style=style;return this;},prepare(){},
+      impactOccurred(){pulses.push({at:now});},impactOccurredWithIntensity_(strength){pulses.push({at:now,strength});}})},
     CAKeyframeAnimation:{animationWithKeyPath_:animation},CAAnimationGroup:{animation:()=>animation()}
   };
   const cache=new Map();
@@ -131,7 +135,8 @@ function phone(options={}) {
     whenGone:(...args)=>gone.push(args),log:s=>logs.push(s),
     Date:class extends Date{static now(){return 1000000+now;}},Math:math
   },{timeout:1000});
-  return {win,card,controller,make,tick,hooks,invoke,sentinel,timers,calls,logs,animations,snapshots,gone,get haptics(){return haptics;},
+  return {win,card,controller,make,tick,hooks,invoke,sentinel,timers,calls,logs,animations,snapshots,gone,pulses,get haptics(){return pulses.length;},
+    deliverWithoutCallback(fields){Object.assign(prefs,fields);},
     setCut(value){cut=value;},toggle(on){switched(on);},change(fields){Object.assign(prefs,fields);notify();},
     lock(on){locked=on;invoke('SBLockScreenManager','_sendUILockStateChangedNotification',null);},
     screenOn(on){lit=on;invoke('SBBacklightController','_notifyObserversDidTransitionToBacklightState:source:',null,on,0);}
@@ -142,6 +147,7 @@ const drag='scrollViewDidEndDragging:willDecelerate:';
 const coast='scrollViewWillBeginDecelerating:';
 const release=b=>b.fire(drag,b.scroll,true);
 const cover='slipstream.cover';
+const names=['Glitch','Genie','Pixels','Fold','Vortex','Noodles'];
 const groups=(p,id)=>p.animations.filter(a=>a.key==='slipstream.'+id);
 const key=(a,k)=>a.animation.tracks.find(t=>t.path===k);
 const approx=(a,b)=>assert.ok(Math.abs(a-b)<1e-6,a+' != '+b);
@@ -160,7 +166,7 @@ test('beta is a self-contained WIP package with its own ID and icon',()=>{
   assert.equal(feed.packages.filter(p=>p.id===pkg.id).length,1);
   assert.equal(pkg.section,'Work in Progress, Don’t Download');
   assert.equal(pkg.name,'Slipstream (Beta)');
-  assert.deepEqual(pkg.prefs.find(p=>p.key==='animation').options,['Glitch','Genie','Random']);
+  assert.deepEqual(pkg.prefs.find(p=>p.key==='animation').options,[...names,'Random','Pick in Switcher']);
   assert.equal(pkg.prefs.find(p=>p.key==='haptics').default,false);
   const read=f=>readFileSync(new URL('../tools/slipstream/'+f,import.meta.url));
   assert.ok(read('Slipstream.js').toString()===pkg.script);
@@ -177,7 +183,7 @@ for(const [animation,n,duration] of [['Glitch',12,.48],['Genie',22,.64]]){
     assert.equal(b.kill(7),p.sentinel);
     assert.deepEqual(p.calls.map(c=>c.sel),[drag,coast,'killContainer:forReason:']);
     assert.deepEqual(p.calls.map(c=>c.args),[[b.scroll,true],[b.scroll],[b.container,7]]);
-    assert.equal(p.haptics,1);
+    assert.equal(p.haptics,0);
     assert.equal(p.snapshots.length,n+1);
     const [source,...slices]=p.snapshots;
     assert.equal(source.source,b.page);
@@ -194,7 +200,9 @@ for(const [animation,n,duration] of [['Glitch',12,.48],['Genie',22,.64]]){
     assert.equal(groups(p,'cover').length,1);
     assert.equal(groups(p,animation).length,n);
     assert.equal(groups(p,'cover')[0].animation.duration,duration);
-    assert.equal(p.timers.length,1);
+    assert.equal(p.timers.length,2); // cleanup plus one pending impact
+    p.tick(.08);
+    assert.equal(p.haptics,1);
     assert.deepEqual(p.logs,[]);
     clean(p);
   });
@@ -405,13 +413,19 @@ test('rapid swipes bound the number of cards and share a single reclaimable moun
     const b=p.card({committed:true});
     release(b);b.kill();
     assert.ok(p.gone[0][0].children.length<=3);
+    assert.equal(groups(p,'island').filter(a=>a.layer.view.window()).length,1);
     p.tick(.02);
   }
   assert.equal(p.gone.length,1);
-  assert.equal(p.haptics,12);
+  // These swipes are closer together than the first cue. Only the last can play.
+  assert.equal(p.haptics,0);
   assert.equal(groups(p,'cover').length,12);
-  assert.ok(groups(p,'Glitch').length>0 && groups(p,'Genie').length>0);
+  const choices=p.animations.filter(a=>names.includes(a.key.slice('slipstream.'.length)))
+    .filter((a,i,rows)=>!i||a.at!==rows[i-1].at).map(a=>a.key);
+  assert.equal(choices.length,12);
+  assert.ok(choices.every((mode,i)=>!i||mode!==choices[i-1]));
   clean(p);
+  assert.ok(p.haptics>=3 && p.haptics<=6);
 });
 
 test('speed affects duration only and diagnostics are opt-in',()=>{
@@ -428,4 +442,234 @@ test('speed affects duration only and diagnostics are opt-in',()=>{
     assert.match(p.logs.at(-1),/Glitch via close, capture \d+ ms, total setup \d+ ms/);
     clean(p);
   }
+});
+
+const variants={Pixels:24,Fold:8,Vortex:24,Noodles:24};
+for(const [animation,count] of Object.entries(variants)){
+  test(animation+' tiles only the visible page and reaches the Island',()=>{
+    for(const frame of [[68,40,266,578],[55,-480,284,560],[-58,30,260,558],[145,360,282,600]]){
+      const p=phone({prefs:{animation}});
+      p.card({frame}).kill();
+      const rows=groups(p,animation);
+      assert.equal(rows.length,count);
+      assert.equal(p.snapshots.length,count+1);
+      const [x,y,w,h]=frame;
+      const visible=[Math.max(x,0),Math.max(y,0),Math.min(x+w,402),Math.min(y+h,874)];
+      const seen=[];
+      let area=0;
+      rows.forEach((row,i)=>{
+        const [left,top,width,height]=row.layer.view.frame();
+        const [sx,sy,sw,sh]=p.snapshots[i+1].rect;
+        assert.ok(sx+x>=visible[0]-.001 && sy+y>=visible[1]-.001);
+        assert.ok(sx+x+sw<=visible[2]+.001 && sy+y+sh<=visible[3]+.001);
+        approx(left+width/2,key(row,'position.x').values[0]);
+        approx(top+height/2,key(row,'position.y').values[0]);
+        assert.ok(!seen.some(([a,b,c,d])=>Math.min(a+c,left+width)-Math.max(a,left)>1e-6 &&
+          Math.min(b+d,top+height)-Math.max(b,top)>1e-6));
+        seen.push([left,top,width,height]);
+        area+=width*height;
+        for(const track of row.animation.tracks){
+          assert.equal(track.times.length,track.values.length);
+          assert.equal(track.times[0],0);assert.equal(track.times.at(-1),1);
+          assert.ok(track.times.every((v,j,t)=>!j||v>t[j-1]));
+          assert.ok(track.values.every(Number.isFinite));
+          if(track.path.includes('scale')){
+            assert.ok(track.values.every(v=>v>0));
+            approx(track.values[0],1);
+          }
+        }
+        const opacity=key(row,'opacity').values;
+        assert.equal(opacity[0],1);assert.equal(opacity.at(-1),0);
+        assert.ok(opacity.every(v=>v>=0&&v<=1));
+        assert.ok(Math.abs(key(row,'position.x').values.at(-1)-201)<63);
+        assert.ok(Math.abs(key(row,'position.y').values.at(-1)-29.5)<18.5);
+      });
+      approx(area,(visible[2]-visible[0])*(visible[3]-visible[1]));
+      assert.equal(groups(p,'crease').length,animation==='Fold'?8:0);
+      assert.deepEqual(p.logs,[]);
+      clean(p);
+    }
+  });
+}
+
+test('six different Island reactions start and end at the sensor and track each speed',()=>{
+  const shapes=new Set();
+  for(const animation of names){
+    let normal=null;
+    for(const [speed,k] of [['Normal',1],['Slow',1.35],['Fast',.75]]){
+      const p=phone({cut:[142,14,118,36],prefs:{animation,speed,haptics:true}});
+      const b=p.card({committed:true});
+      release(b);b.fire(coast,b.scroll);b.kill();
+      const lips=groups(p,'island');
+      assert.equal(lips.length,1);
+      const a=lips[0], lip=a.layer.view;
+      assert.equal(lip.userInteractionEnabled(),false);
+      assert.deepEqual(lip.frame(),[142,14,118,36]);
+      assert.equal(lip.layer().cornerRadius(),18);
+      const duration=a.animation.duration;
+      assert.equal(duration,groups(p,animation)[0].animation.duration);
+      assert.equal(duration,groups(p,'cover')[0].animation.duration);
+      const x=key(a,'position.x'),y=key(a,'position.y').values;
+      const sx=key(a,'transform.scale.x').values,sy=key(a,'transform.scale.y').values;
+      const opacity=key(a,'opacity').values;
+      assert.equal(opacity[0],0);assert.equal(opacity.at(-1),0);
+      assert.ok(x.times.every((v,i)=>!i||x.times[i-1]<v));
+      assert.ok(Math.max(...sx)>1.04&&Math.max(...sy)>1.04);
+      for(let i=0;i<x.times.length;i++){
+        assert.ok(Math.abs(x.values[i]-201)<=(sx[i]-1)*59+.001);
+        assert.ok(Math.abs(y[i]-32)<=(sy[i]-1)*18+.001);
+        assert.ok(sx[i]>=1&&sy[i]>=1&&sx[i]<1.35&&sy[i]<1.6);
+      }
+      for(const i of [0,-1]){
+        approx(x.values.at(i),201);approx(y.at(i),32);approx(sx.at(i),1);approx(sy.at(i),1);
+      }
+      clean(p);
+      assert.ok(p.haptics>=3&&p.haptics<=6);
+      for(const [i,pulse] of p.pulses.entries()){
+        assert.ok(pulse.strength>0&&pulse.strength<=1);
+        assert.ok(!i||pulse.at-p.pulses[i-1].at>=42);
+        assert.ok(x.times.some(t=>Math.round(duration*t*1000)===pulse.at),'pulse must match a lip frame');
+      }
+      const shape=JSON.stringify([x.values,y,sx,sy]);
+      if(!normal){normal={duration,shape,pulses:p.pulses};shapes.add(shape);}
+      else{
+        assert.equal(shape,normal.shape);
+        approx(duration,normal.duration*k);
+        assert.equal(p.haptics,normal.pulses.length);
+        p.pulses.forEach((v,i)=>assert.ok(Math.abs(v.at-normal.pulses[i].at*k)<=1.2));
+      }
+    }
+  }
+  assert.equal(shapes.size,6);
+});
+
+test('each pixel wave pulses the Island as its six tiles arrive',()=>{
+  const p=phone({prefs:{animation:'Pixels',haptics:true}});
+  p.card().kill();
+  const rows=groups(p,'Pixels'), lip=groups(p,'island')[0];
+  const width=key(lip,'transform.scale.x');
+  clean(p);
+  assert.equal(p.haptics,5);
+  for(let i=0;i<4;i++){
+    const t=p.pulses[i+1].at/730;
+    const arrival=rows.slice(i*6,i*6+6).map(row=>{
+      const a=key(row,'opacity');
+      return a.times[a.values.findIndex(v=>v<.6)];
+    });
+    assert.ok(arrival.every(v=>Math.abs(t-v)<.07));
+    const peak=width.times.findIndex(v=>Math.abs(t-v)<.001);
+    assert.ok(width.values[peak]>1.04);
+    assert.ok(width.values[peak]>width.values[peak-1] && width.values[peak]>width.values[peak+1]);
+  }
+});
+
+test('haptics stop immediately on cancellation or disabling and have a legacy fallback',()=>{
+  for(const phase of ['off','setting','lock','dark','exit','grab']){
+    const p=phone({prefs:{animation:'Pixels',haptics:true}});
+    const b=p.card({committed:true});
+    release(b);p.tick(.16);
+    assert.equal(p.haptics,1);
+    if(phase==='off')p.toggle(false);
+    if(phase==='setting'){p.change({haptics:false});p.change({haptics:true});}
+    if(phase==='lock')p.lock(true);
+    if(phase==='dark')p.screenOn(false);
+    if(phase==='exit')p.invoke(p.controller.name,'viewWillDisappear:',p.controller,true);
+    if(phase==='grab')b.fire('scrollViewWillBeginDragging:',b.scroll);
+    clean(p);
+    assert.equal(p.haptics,1);
+  }
+  const old=phone({missing:['impactOccurredWithIntensity:'],prefs:{haptics:true}});
+  old.card().kill();clean(old);
+  assert.equal(old.haptics,5);
+  assert.ok(old.pulses.every(p=>p.strength==null));
+  const unavailable=phone({missing:['UIImpactFeedbackGenerator'],prefs:{haptics:true}});
+  unavailable.card().kill();clean(unavailable);
+  assert.equal(unavailable.haptics,0);
+  assert.equal(groups(unavailable,'island').length,1);
+});
+
+test('delivered preferences apply on the next swipe even without a callback or another injection',()=>{
+  const p=phone({prefs:{diagnostics:true}}), b=p.card({committed:true});
+  release(b);
+  const first=groups(p,'Glitch')[0];
+  p.change({animation:'Noodles',speed:'Fast',haptics:true});
+  assert.match(p.logs.at(-1),/received Noodles, Fast, haptics on/);
+  p.card().kill();
+  assert.equal(first.animation.duration,.48);
+  assert.equal(groups(p,'Noodles').length,24);
+  approx(groups(p,'Noodles')[0].animation.duration,.69*.75);
+  clean(p);
+  assert.ok(p.haptics>0);
+  const hits=p.haptics;
+  p.deliverWithoutCallback({animation:'Vortex',speed:'Slow',haptics:false});
+  p.card().kill();
+  assert.equal(groups(p,'Vortex').length,24);
+  approx(groups(p,'Vortex')[0].animation.duration,.76*1.35);
+  clean(p);
+  assert.equal(p.haptics,hits);
+  p.toggle(false);
+  p.deliverWithoutCallback({animation:'Fold'});
+  p.toggle(true);
+  p.card().kill();
+  assert.equal(groups(p,'Fold').length,8);
+  clean(p);
+});
+
+function transition(p,mode,phase='End'){
+  const bridge={respondsToSelector_(s){return typeof this[s]==='function';}};
+  const ctx={...bridge,toLayoutState:()=>({...bridge,unlockedEnvironmentMode:()=>mode})};
+  const sel='layoutStateTransitionCoordinator:transitionDid'+phase+'WithTransitionContext:';
+  p.controller.viewIfLoaded=()=>p.win;
+  assert.equal(p.invoke(p.controller.name,sel,p.controller,null,ctx),p.sentinel);
+}
+const picker=p=>p.win.children.find(v=>v.name==='UISegmentedControl');
+test('optional native picker works on the next swipe with no host update and yields to settings',()=>{
+  const p=phone();
+  transition(p,2);
+  assert.equal(picker(p),undefined);
+  p.change({animation:'Pick in Switcher'});
+  transition(p,1);
+  assert.equal(picker(p),undefined);
+  transition(p,2);
+  const control=picker(p);
+  assert.deepEqual(control.labels,names);
+  assert.equal(control.userInteractionEnabled(),true);
+  control.setSelectedSegmentIndex_(names.indexOf('Genie'));
+  transition(p,2); // a repeated end notification must not undo that tap
+  p.card().kill();
+  assert.equal(groups(p,'Genie').length,22);
+  p.tick(1);
+  control.setSelectedSegmentIndex_(names.indexOf('Fold'));
+  p.card().kill();
+  assert.equal(groups(p,'Fold').length,8);
+  transition(p,1,'Begin');
+  assert.equal(picker(p),undefined);
+  transition(p,2);
+  assert.equal(picker(p),control);
+  assert.equal(control.selectedSegmentIndex(),names.indexOf('Fold'));
+  p.change({animation:'Vortex'});
+  assert.equal(picker(p),undefined);
+  p.card().kill();
+  assert.equal(groups(p,'Vortex').length,24);
+  clean(p);
+});
+test('picker is removed on lock, exit and disable, and absent on unsupported layouts',()=>{
+  const prefs={animation:'Pick in Switcher'};
+  for(const opt of [{cut:null},{missing:['UISegmentedControl']},{missing:[
+    'layoutStateTransitionCoordinator:transitionDidBeginWithTransitionContext:']}]){
+    const p=phone({...opt,prefs});
+    transition(p,2);
+    assert.equal(picker(p),undefined);
+  }
+  const p=phone({prefs});
+  for(const stop of [()=>p.lock(true),()=>p.screenOn(false),()=>p.toggle(false),
+    ()=>p.invoke(p.controller.name,'viewWillDisappear:',p.controller,true)]){
+    transition(p,2);
+    assert.ok(picker(p));
+    stop();
+    assert.equal(picker(p),undefined);
+    p.lock(false);p.screenOn(true);p.toggle(true);
+  }
+  assert.equal(p.gone.length,1);
+  clean(p);
 });
