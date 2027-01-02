@@ -19,6 +19,7 @@ export function mock({model = 'iPhone18,1', prefs = {}} = {}) {
       this.name = name;
       this.id = ++serial;
       this.props = {frame: Array.from(frame), hidden: false, alpha: 1, opacity: 1, tag: 0};
+      if (name.endsWith('Layer')) this.animations = new Map();
       this.children = [];
       this.parent = null;
     }
@@ -34,10 +35,20 @@ export function mock({model = 'iPhone18,1', prefs = {}} = {}) {
       writes.push({view: this, key, value});
     }
     initWithFrame_(r) { this.setFrame_(r); return this; }
+    initWithImage_(image) { this.setImage_(image); return this; }
     init() { return this; }
     isHidden() { return this.props.hidden; }
     layer() { return this.backing ??= new Node('CALayer'); }
     addSublayer_(l) { (this.layers??=[]).push(l); }
+    addAnimation_forKey_(animation, key) {
+      this.animations.set(key, animation);
+      writes.push({view:this, key:'addAnimation', value:key, animation});
+    }
+    animationForKey_(key) { return this.animations.get(key) ?? null; }
+    removeAnimationForKey_(key) {
+      this.animations.delete(key);
+      writes.push({view:this, key:'removeAnimation', value:key});
+    }
     superview() { return this.parent; }
     subviews() { return this.children.slice(); }
     window() { return this.name === 'UIWindow' ? this : this.parent?.window() ?? null; }
@@ -74,7 +85,7 @@ export function mock({model = 'iPhone18,1', prefs = {}} = {}) {
   }
   Object.assign(Node.prototype, bridge);
   for (const key of ('frame hidden alpha opacity tag cornerRadius masksToBounds clipsToBounds userInteractionEnabled ' +
-    'font text textColor textAlignment adjustsFontSizeToFitWidth minimumScaleFactor contentMode image ' +
+    'font text textColor textAlignment adjustsFontSizeToFitWidth minimumScaleFactor contentMode image maskView ' +
     'backgroundColor tintColor transform opaque accessibilityLabel accessibilityElementsHidden isAccessibilityElement ' +
     'autoresizingMask borderWidth borderColor lineCap lineWidth fillColor strokeColor strokeEnd path').split(' ')) {
     Node.prototype[key] = function() { return this.props[key]; };
@@ -107,6 +118,20 @@ export function mock({model = 'iPhone18,1', prefs = {}} = {}) {
   writes.length = 0;
 
   const symbol = (name, value) => ({...bridge, name, value, imageWithRenderingMode_() { return this; }});
+  // Keep the original base64 bytes and animation tracks for frame-level inspection.
+  const imageWithData = data => data?.bytes ? {
+    ...bridge, bytes:data.bytes, mode:0,
+    imageWithRenderingMode_(mode) { return {...this,mode}; }
+  } : null;
+  const animation = path => ({
+    ...bridge, path, offset:0, repeats:0,
+    setValues_(values) { this.values=Array.from(values); },
+    setKeyTimes_(times) { this.times=Array.from(times); },
+    setAnimations_(tracks) { this.animations=Array.from(tracks); },
+    setDuration_(duration) { this.duration=duration; },
+    setRepeatCount_(repeats) { this.repeats=repeats; },
+    setTimeOffset_(offset) { this.offset=offset; }
+  });
   const transactions = [];
   function rgba(...values) {
     return Object.assign({values},bridge,{CGColor(){return values;},isEqual_(other){
@@ -115,6 +140,12 @@ export function mock({model = 'iPhone18,1', prefs = {}} = {}) {
   }
   const labelColor=rgba(1,1,1,1);
   const classes = {
+    NSData: {alloc:()=>({...bridge, initWithBase64EncodedString_options_(bytes) {
+      this.bytes=bytes;
+      return this;
+    }})},
+    CAKeyframeAnimation: {animationWithKeyPath_:animation},
+    CAAnimationGroup: {animation:()=>animation()},
     CATransaction: {begin: () => transactions.push('begin'), commit: () => transactions.push('commit'),
       setDisableActions_: flag => transactions.push(flag)},
     UIColor: {colorWithRed_green_blue_alpha_: rgba, labelColor:()=>labelColor, clearColor: () => rgba(0,0,0,0),
@@ -131,7 +162,7 @@ export function mock({model = 'iPhone18,1', prefs = {}} = {}) {
     CAShapeLayer:{layer:()=>make('CAShapeLayer')},
     UIFont: {boldSystemFontOfSize_: size => size, systemFontOfSize_: size => size,
       systemFontOfSize_weight_: size => size, monospacedDigitSystemFontOfSize_weight_: size => size},
-    UIImage: {systemImageNamed_: symbol, systemImageNamed_variableValue_configuration_: symbol}
+    UIImage: {imageWithData_:imageWithData, systemImageNamed_: symbol, systemImageNamed_variableValue_configuration_: symbol}
   };
   const cache = new Map();
   function cls(name) {
@@ -313,10 +344,19 @@ test('battery, power and signal changes update existing elements',()=>{
 });
 const choices=k=>json.prefs.find(p=>p.key===k).options;
 const hex=rgba=>rgba.slice(0,3).map(n=>Math.round(n*255).toString(16).padStart(2,'0')).join('').toUpperCase();
-const meterColor=root=>hex(root.layer().layers?.[1].strokeColor() ?? root.subviews()[0].backgroundColor().values);
-test('only Theme and Color are choices, defaulting to the original transparent Duo',()=>{
-  assert.deepEqual(json.prefs.filter(p=>p.kind==='choice').map(p=>p.title),['Theme','Color']);
-  assert.deepEqual(choices('design'),['Duo','Duo Filled','Porcelain','Tinted Fill','Underline']);
+const meterColor=root=>{
+  const dial=root.children.find(v=>v.backing?.layers)?.backing.layers[1];
+  const clip=root.children.flatMap(v=>v.children).find(v=>v.clipsToBounds());
+  return hex(dial?.strokeColor() ?? clip?.children[0].tintColor().values ??
+    root.layer().layers?.[1].strokeColor() ?? root.subviews()[0].backgroundColor().values);
+};
+test('Weeb style and motion are opt-in through Theme, preserving the original transparent Duo default',()=>{
+  assert.deepEqual(json.prefs.filter(p=>p.kind==='choice').map(p=>p.title),['Theme','Color','Weeb style']);
+  assert.deepEqual(choices('design'),['Duo','Duo Filled','Porcelain','Tinted Fill','Underline','Weeb']);
+  assert.deepEqual(choices('character'),['Mochi · Hearts','Yuzu · Foxfire','Sora · Orbit']);
+  assert.equal(defaults.character,choices('character')[0]);
+  assert.equal(defaults.motion,true);
+  assert.ok(Buffer.byteLength(js)<196608);
   assert.deepEqual(choices('color'),['Original','Cosmic Orange','Glacier','Aura','Orchid','Sakura','Lemon','Ink']);
   assert.equal(defaults.design,'Duo');
   assert.equal(defaults.color,'Original');
@@ -331,9 +371,9 @@ test('only Theme and Color are choices, defaulting to the original transparent D
     m.toggle(false);
   }
 });
-test('all 80 theme, color and number combinations render the selected style and clean up',()=>{
+test('all 80 original theme, color and number combinations render the selected style and clean up',()=>{
   const m=boot(defaults);
-  for (const design of choices('design')) {
+  for (const design of choices('design').filter(d=>d!=='Weeb')) {
     const accents=new Set();
     for (const color of choices('color')) for (const percent of [true,false]) {
       m.setPrefs({design,color,percent});
@@ -1391,5 +1431,228 @@ test('Duo mount checks do no UI work while dark and resume on wake',()=>{
   p.display(true);m.tick(250);
   assert.ok(m.cell.isHidden() && m.cell.layer().isHidden());
   assert.equal(panel(m).backgroundColor(),undefined);
+  assert.equal(m.timers.size,0);
+});
+
+test('all 48 Weeb layouts keep the right charge, expression and radio as power changes',()=>{
+  const m=boot(defaults);
+  const faces=new Set();
+  for (const [index,character] of choices('character').entries()) {
+    const accents=new Set();
+    for (const color of choices('color')) for (const percent of [true,false]) {
+      Object.assign(m.state,{charge:.76,charging:0,cell:4,wifi:3});
+      m.setPrefs({design:'Weeb',character,color,percent});
+      const root=panel(m), actor=root.children.find(v=>v.children.length===4);
+      const [,head,face,blink]=actor.children, bolt=root.children.at(-1);
+      faces.add(head.image().bytes);
+      const dots=root.children.slice(4,8);
+      const dial=root.children.find(v=>v.backing?.layers)?.backing.layers[1];
+      const clip=m.walk(root).find(v=>v.clipsToBounds());
+      const ratio=()=>dial?dial.strokeEnd():clip.frame()[2]/clip.parent.frame()[2];
+      const awake=face.image();
+      assert.equal(index===2,!!dial);
+      assert.ok(Math.abs(ratio()-.76)<1e-6);
+      assert.equal(origin(m),320);
+      assert.deepEqual(displayed(m),percent?['76']:[]);
+      assert.equal(bolt.isHidden(),percent||!dial);
+      if (!bolt.isHidden()) assert.equal(bolt.image().mode,0);
+      for (const v of m.walk(root)) {
+        if (!v.image()?.bytes) continue;
+        const data=Buffer.from(v.image().bytes,'base64');
+        assert.equal(data.subarray(0,8).toString('hex'),'89504e470d0a1a0a');
+        assert.equal(data.subarray(-8,-4).toString(),'IEND');
+      }
+      assert.notEqual(awake.bytes,blink.image().bytes);
+      accents.add(meterColor(root));
+      const update=state=>{Object.assign(m.state,state); event(m); m.tick(150);};
+      update({charge:.2,wifi:-1,cell:2});
+      const low=face.image();
+      assert.notEqual(low.bytes,awake.bytes);
+      assert.ok(Math.abs(ratio()-.2)<1e-6);
+      assert.deepEqual(displayed(m),percent?['20','CELL']:['CELL']);
+      assert.deepEqual(dots.map(v=>v.alpha()),[1,1,.25,.25]);
+      assert.equal(meterColor(root),color==='Sakura'?'BE273D':'FF545F');
+      update({charge:0});
+      assert.equal(ratio(),0);
+      update({charge:1,charging:1,wifi:2});
+      assert.equal(ratio(),1);
+      assert.equal(bolt.isHidden(),false);
+      assert.equal(bolt.image().mode,2);
+      assert.notEqual(face.image().bytes,low.bytes);
+      assert.notEqual(face.image().bytes,awake.bytes);
+      assert.equal(meterColor(root),color==='Sakura'?'008553':'53EA91');
+      assert.deepEqual(displayed(m),percent?['100']:[]);
+      if (!percent && clip) assert.ok(bolt.frame()[1]+bolt.frame()[3]<=clip.parent.frame()[1]);
+      update({charge:.76,charging:0});
+      assert.equal(awake,face.image());
+      assert.equal(panel(m),root);
+      assert.deepEqual(hidden(m),[true,true,true]);
+      assert.equal(bolt.isHidden(),percent||!dial);
+      if (!bolt.isHidden()) assert.equal(bolt.image().mode,0);
+    }
+    assert.equal(accents.size,8);
+  }
+  assert.equal(faces.size,3);
+  m.toggle(false);
+  assert.deepEqual(hidden(m),[false,false,false]);
+});
+test('Weeb only decodes selected sprites, and returns to the solid meter if image support is missing',()=>{
+  let decoded=0;
+  const m=boot({},undefined,x=>{
+    const image=x.api.cls('UIImage'), read=image.imageWithData_;
+    image.imageWithData_=data=>{decoded++;return read(data);};
+  });
+  assert.equal(decoded,0);
+  m.setPrefs({design:'Weeb',character:'unknown'});
+  const first=decoded;
+  assert.ok(first>=6 && first<=8);
+  for (const color of choices('color')) m.setPrefs({color});
+  assert.equal(decoded,first);
+  m.toggle(false);
+  const fallback=boot({design:'Weeb'},undefined,x=>{x.api.cls('UIImage').imageWithData_=undefined;});
+  assert.deepEqual(displayed(fallback),['76']);
+  assert.equal(panel(fallback).subviews()[0].frame()[2],62*76/100);
+  assert.deepEqual(hidden(fallback),[true,true,true]);
+  fallback.toggle(false);
+  assert.deepEqual(hidden(fallback),[false,false,false]);
+});
+
+// Inspect Core Animation registrations without advancing a JavaScript frame loop.
+const weebGroups=(m,root)=>m.walk(root).map(v=>v.backing?.animations.get('volt.weeb')).filter(Boolean);
+test('Weeb motion uses synchronized native tracks and no idle JavaScript callbacks',()=>{
+  for (const character of choices('character')) {
+    const m=boot({design:'Weeb',character}), root=panel(m);
+    const groups=weebGroups(m,root);
+    assert.equal(groups.length,5,character);
+    assert.ok(!root.layer().animationForKey_('volt.weeb'));
+    for (const group of groups) {
+      assert.ok(group.duration>0 && group.repeats>1 && group.animations.length);
+      assert.equal(group.duration,groups[0].duration);
+      assert.equal(group.offset,groups[0].offset);
+      for (const track of group.animations) {
+        assert.equal(track.duration,group.duration);
+        assert.equal(track.times.length,track.values.length,track.path);
+        assert.equal(track.times[0],0);
+        assert.equal(track.times.at(-1),1);
+        assert.ok(track.times.every((t,i)=>!i || t>track.times[i-1]));
+        assert.ok(track.values.every(Number.isFinite));
+      }
+    }
+    const lids=groups.flatMap(g=>g.animations).filter(t=>t.path==='opacity');
+    assert.equal(lids.length,2);
+    assert.deepEqual(lids[0].times,lids[1].times);
+    assert.ok(lids[0].values.every((v,i)=>v+lids[1].values[i]===1));
+    m.tick(500);
+    m.writes.length=0;
+    const callbacks=m.stats.timers;
+    m.tick(600000);
+    assert.equal(m.stats.timers,callbacks);
+    assert.equal(m.writes.length,0);
+    for (let i=0;i<100;i++) { event(m); layout(m); }
+    m.tick(500);
+    assert.equal(m.timers.size,0);
+    assert.ok(!m.writes.some(w=>w.key==='addAnimation'||w.key==='removeAnimation'));
+    assert.ok(weebGroups(m,root).every((g,i)=>g===groups[i]));
+  }
+});
+test('Weeb motion pauses for lock, Always-On and a dark screen, then resumes even with unchanged data',()=>{
+  const {m,p}=powerFixture();
+  m.setPrefs({design:'Weeb'});
+  const root=panel(m), count=()=>weebGroups(m,root).length;
+  assert.equal(count(),5);
+  p.lock(true);
+  assert.equal(count(),0);
+  p.display(true,true);
+  m.tick(60000);
+  assert.equal(count(),0);
+  p.display(true,false);
+  assert.equal(count(),0);
+  p.lock(false);
+  assert.equal(count(),5);
+  p.display(false);
+  assert.equal(count(),0);
+  const reads=p.reads;
+  m.tick(60000);
+  assert.equal(p.reads,reads);
+  p.display(true);
+  assert.equal(panel(m),root);
+  assert.equal(count(),5);
+  assert.equal(p.starts,0);
+});
+test('Weeb motion respects Low Power Mode even when charging or low battery takes color priority',()=>{
+  const m=boot({design:'Weeb'},undefined,x=>{x.state.saver=true;});
+  const root=panel(m), count=()=>weebGroups(m,root).length;
+  assert.equal(count(),0);
+  for (const charging of [0,1]) {
+    m.state.charge=.15; m.state.charging=charging;
+    m.state.saver=false; event(m); m.tick(100);
+    assert.equal(count(),5);
+    m.state.saver=true; event(m); m.tick(100);
+    assert.equal(count(),0);
+  }
+  m.setPrefs({motion:false});
+  m.state.saver=false; event(m); m.tick(300);
+  assert.equal(count(),0);
+  m.setPrefs({motion:true});
+  assert.equal(count(),5);
+});
+test('Weeb motion stops on a hidden status bar and follows only the visible Control Center row',()=>{
+  const m=boot({design:'Weeb'},undefined,onMobile), home=panel(m);
+  for (const hide of [true,false]) {
+    m.bar.setHidden_(hide); m.fire(m.bar.name,'setHidden:',m.bar,hide);
+    assert.equal(weebGroups(m,home).length,hide?0:5);
+  }
+  const small=controlRow(m), wide=controlRow(m,{wide:true}), cc=small.cc;
+  let mix=0;
+  cc.expandedStatusBar=()=>wide.bar;
+  cc.compactTrailingAlpha=()=>1-mix;
+  cc.expandedTrailingAlpha=()=>mix;
+  cc.addSubview_(wide.bar);
+  m.fire(wide.bar.name,'didMoveToWindow',wide.bar);
+  for (mix of [0,.3,.7,1,.2]) {
+    m.fire(cc.name,'setExpandedTrailingAlpha:',cc,mix);
+    m.tick(20);
+    assert.equal(weebGroups(m,small.root()).length,mix<.5?5:0);
+    assert.equal(weebGroups(m,wide.root()).length,mix<.5?0:5);
+  }
+  const outgoing=small.root();
+  small.bar.removeFromSuperview(); m.fire(small.bar.name,'didMoveToWindow',small.bar);
+  assert.equal(weebGroups(m,outgoing).length,0);
+  assert.equal(weebGroups(m,wide.root()).length,5);
+});
+test('Weeb motion cleans up detached characters, theme replacements and switch-off',()=>{
+  const m=boot({design:'Weeb'});
+  for (const patch of [{character:choices('character')[1]},{design:'Duo'}]) {
+    const old=panel(m);
+    assert.equal(weebGroups(m,old).length,5);
+    m.setPrefs(patch);
+    assert.equal(old.window(),null);
+    assert.equal(weebGroups(m,old).length,0);
+  }
+  assert.equal(weebGroups(m,panel(m)).length,0);
+  m.setPrefs({design:'Weeb'});
+  const root=panel(m);
+  assert.equal(weebGroups(m,root).length,5);
+  m.toggle(false); m.tick(1000);
+  assert.equal(weebGroups(m,root).length,0);
+  assert.equal(m.timers.size,0);
+  assert.deepEqual(hidden(m),[false,false,false]);
+});
+test('Weeb motion falls back to a static character without retrying partial animation installs',()=>{
+  let attempts=0;
+  const m=boot({design:'Weeb'},undefined,x=>{
+    const group=x.api.cls('CAAnimationGroup'), create=group.animation;
+    group.animation=()=>{
+      if (++attempts===3) throw Error('Animation unavailable');
+      return create();
+    };
+  });
+  const root=panel(m);
+  assert.equal(attempts,3);
+  assert.equal(weebGroups(m,root).length,0);
+  m.state.charge=.47; event(m); layout(m); m.tick(500);
+  assert.ok(displayed(m).includes('47'));
+  assert.equal(panel(m),root);
+  assert.equal(attempts,3);
   assert.equal(m.timers.size,0);
 });
