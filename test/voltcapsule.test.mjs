@@ -345,14 +345,16 @@ test('battery, power and signal changes update existing elements',()=>{
 const choices=k=>json.prefs.find(p=>p.key===k).options;
 const hex=rgba=>rgba.slice(0,3).map(n=>Math.round(n*255).toString(16).padStart(2,'0')).join('').toUpperCase();
 const meterColor=root=>{
+  if(root.clipsToBounds() && root.children[1]?.image()?.mode===2)
+    return hex(root.children[1].tintColor().values);
   const dial=root.children.find(v=>v.backing?.layers)?.backing.layers[1];
   const clip=root.children.flatMap(v=>v.children).find(v=>v.clipsToBounds());
   return hex(dial?.strokeColor() ?? clip?.children[0].tintColor().values ??
     root.layer().layers?.[1].strokeColor() ?? root.subviews()[0].backgroundColor().values);
 };
 test('Weeb style and motion are opt-in through Theme, preserving the original transparent Duo default',()=>{
-  assert.deepEqual(json.prefs.filter(p=>p.kind==='choice').map(p=>p.title),['Theme','Color','Weeb style']);
-  assert.deepEqual(choices('design'),['Duo','Duo Filled','Porcelain','Tinted Fill','Underline','Weeb']);
+  assert.deepEqual(json.prefs.filter(p=>p.kind==='choice').map(p=>p.title),['Theme','Color','Weeb style','Aquarium style','Aquarium motion']);
+  assert.deepEqual(choices('design'),['Duo','Duo Filled','Porcelain','Tinted Fill','Underline','Weeb','Aquarium']);
   assert.deepEqual(choices('character'),['Mochi · Hearts','Yuzu · Foxfire','Sora · Orbit',
     'Luna · Moonrise','Rin · Nightfall','Kiko · Bamboo']);
   assert.equal(defaults.character,choices('character')[0]);
@@ -374,7 +376,7 @@ test('Weeb style and motion are opt-in through Theme, preserving the original tr
 });
 test('all 80 original theme, color and number combinations render the selected style and clean up',()=>{
   const m=boot(defaults);
-  for (const design of choices('design').filter(d=>d!=='Weeb')) {
+  for (const design of choices('design').filter(d=>d!=='Weeb' && d!=='Aquarium')) {
     const accents=new Set();
     for (const color of choices('color')) for (const percent of [true,false]) {
       m.setPrefs({design,color,percent});
@@ -1738,4 +1740,284 @@ test('continuous switching through all six companions, Duo and switch off/on res
   m.toggle(false);m.tick(5000);
   assert.equal(m.timers.size,0);
   assert.deepEqual(hidden(m),[false,false,false]);
+});
+
+// Inspect the native timelines across views and sublayers without relying on
+// the number or order of parts in a particular Aquarium illustration.
+const aquariumCases=['Koi Garden','Abyss','Predator'];
+function aquariumTracks(m,root=panel(m)) {
+  const result=[];
+  function visit(layer) {
+    const group=layer?.animations?.get('volt.aquarium');
+    if (group) result.push(group);
+    for (const child of layer?.layers||[]) visit(child);
+  }
+  for (const view of m.walk(root)) visit(view.backing);
+  return result;
+}
+test('Aquarium uses native motion with no idle callbacks or animation restarts during repeated layouts',()=>{
+  for (const tank of aquariumCases) {
+    const m=boot({design:'Aquarium',tank});
+    m.tick(1000);
+    const initial=aquariumTracks(m);
+    assert.ok(initial.length>0,tank);
+    const callbacks=m.stats.timers;
+    m.writes.length=0;
+    m.tick(600000);
+    assert.equal(m.stats.timers,callbacks,tank);
+    assert.equal(m.writes.length,0,tank);
+    for (let n=0;n<100;n++) { layout(m); event(m); }
+    m.tick(500);
+    assert.equal(m.timers.size,0,tank);
+    assert.ok(!m.writes.some(w=>w.value==='volt.aquarium'),tank);
+    const after=aquariumTracks(m);
+    assert.equal(after.length,initial.length,tank);
+    assert.ok(after.every((g,i)=>g===initial[i]),tank);
+    m.toggle(false);
+  }
+});
+test('Aquarium honors charging-only, Off and Low Power Mode while updating battery and radio readings',()=>{
+  for (const tank of aquariumCases) {
+    const m=boot({design:'Aquarium',tank,swim:'Charging only',percent:true});
+    const running=()=>aquariumTracks(m).length>0;
+    const change=state=>{ Object.assign(m.state,state); event(m); m.tick(300); };
+    assert.equal(running(),false,tank);
+    change({charging:1});
+    assert.equal(running(),true,tank);
+    change({saver:true,charge:.12});
+    assert.equal(running(),false,tank);
+    change({saver:false});
+    assert.equal(running(),true,tank);
+    change({charging:0});
+    assert.equal(running(),false,tank);
+    m.setPrefs({swim:'Always'});
+    change({charge:.65});
+    assert.equal(running(),true,tank);
+    change({saver:true});
+    assert.equal(running(),false,tank);
+    m.setPrefs({swim:'Off'});
+    change({saver:false,charging:1,charge:.47,wifi:-1,cell:2});
+    assert.equal(running(),false,tank);
+    assert.ok(displayed(m).some(text=>/47/.test(text)),tank);
+    const label=m.make('STUIStatusBarStringView',[25,2,22,15],m.group);
+    label.setText_('LTE'); change({charging:0});
+    assert.ok(label.isHidden() && displayed(m).includes('LTE'),tank);
+    label.removeFromSuperview();
+    change({wifi:3,charge:.73,cell:4});
+    assert.ok(!displayed(m).includes('LTE') && displayed(m).some(text=>/73/.test(text)),tank);
+    assert.equal(running(),false,tank);
+    m.setPrefs({swim:'Always'});
+    assert.equal(running(),true,tank);
+    m.toggle(false);
+  }
+});
+test('Aquarium stops for lock, Always-On and dark screens and resumes with unchanged readings',()=>{
+  for (const tank of aquariumCases) {
+    const {m,p}=powerFixture();
+    m.setPrefs({design:'Aquarium',tank,swim:'Always'});
+    const running=()=>aquariumTracks(m).length>0;
+    assert.ok(running(),tank);
+    p.lock(true);
+    assert.equal(running(),false,tank);
+    p.display(true,true); m.tick(60000);
+    assert.equal(running(),false,tank);
+    p.display(true,false);
+    assert.equal(running(),false,tank);
+    p.lock(false);
+    assert.ok(running(),tank);
+    p.display(false);
+    assert.equal(running(),false,tank);
+    const reads=p.reads;
+    m.tick(60000);
+    assert.equal(p.reads,reads,tank);
+    p.display(true);
+    assert.ok(running(),tank);
+    assert.equal(p.starts,0,tank);
+    m.toggle(false);
+  }
+});
+test('Aquarium animates only the visible Control Center row and retires detached rows',()=>{
+  for (const tank of aquariumCases) {
+    const m=boot({design:'Aquarium',tank},undefined,onMobile);
+    for (const hide of [true,false]) {
+      m.bar.setHidden_(hide); m.fire(m.bar.name,'setHidden:',m.bar,hide);
+      assert.equal(aquariumTracks(m).length>0,!hide,tank);
+    }
+    const compact=controlRow(m), wide=controlRow(m,{wide:true}), cc=compact.cc;
+    let mix=0;
+    cc.expandedStatusBar=()=>wide.bar;
+    cc.compactTrailingAlpha=()=>1-mix;
+    cc.expandedTrailingAlpha=()=>mix;
+    cc.addSubview_(wide.bar);
+    m.fire(wide.bar.name,'didMoveToWindow',wide.bar);
+    for (mix of [0,.25,.5,.9,1,.65,.15]) {
+      m.fire(cc.name,'setExpandedTrailingAlpha:',cc,mix);
+      compact.layout(); wide.layout(); m.tick(20);
+      for (const row of [compact,wide]) {
+        const visible=(row===wide)===(mix>=.5);
+        assert.equal(!row.root().isHidden(),visible,tank);
+        assert.equal(aquariumTracks(m,row.root()).length>0,visible,tank);
+      }
+    }
+    const old=compact.root();
+    compact.bar.removeFromSuperview(); m.fire(compact.bar.name,'didMoveToWindow',compact.bar);
+    assert.equal(aquariumTracks(m,old).length,0,tank);
+    assert.ok(aquariumTracks(m,wide.root()).length,tank);
+    m.toggle(false);
+  }
+});
+test('Aquarium clears old tracks across theme and switch changes and restores stock on disable',()=>{
+  const m=boot({design:'Duo'});
+  for (const tank of aquariumCases) {
+    m.setPrefs({design:'Aquarium',tank});
+    const old=panel(m);
+    assert.ok(aquariumTracks(m,old).length,tank);
+    m.toggle(false); m.tick(2000);
+    assert.equal(aquariumTracks(m,old).length,0,tank);
+    assert.equal(panels(m).length,0,tank);
+    assert.deepEqual(hidden(m),[false,false,false]);
+    assert.equal(m.timers.size,0,tank);
+    m.toggle(true);
+    const fresh=panel(m);
+    assert.ok(aquariumTracks(m,fresh).length,tank);
+    m.setPrefs({design:'Weeb'});
+    assert.equal(aquariumTracks(m,fresh).length,0,tank);
+    assert.equal(aquariumTracks(m).length,0,tank);
+    assert.ok(weebGroups(m,panel(m)).length,tank);
+    m.setPrefs({design:'Duo'});
+    assert.equal(aquariumTracks(m).length,0,tank);
+  }
+  m.toggle(false);
+});
+
+const swimGroup=v=>v.backing?.animations?.get('volt.aquarium');
+test('Aquarium keeps a single 62×22 readout across all eight colors with and without numbers',()=>{
+  assert.deepEqual(choices('tank'),aquariumCases);
+  assert.equal(choices('color').length,8);
+  for(const tank of aquariumCases) {
+    let decoded=0;
+    const m=boot({design:'Aquarium',tank},undefined,x=>{
+      const image=x.api.cls('UIImage'),read=image.imageWithData_;
+      image.imageWithData_=data=>{decoded++;return read(data);};
+    });
+    const first=decoded;
+    assert.ok(first>0 && first<=8);
+    for(const color of choices('color')) for(const percent of [false,true]) {
+      m.setPrefs({color,percent});
+      const root=panel(m), [rear,sea,,actor,,glass]=root.children;
+      assert.deepEqual(root.frame().slice(2),[62,22]);
+      assert.ok(root.clipsToBounds() && root.layer().cornerRadius()===11);
+      assert.equal(actor.children.length,3);
+      assert.equal(sea.image().bytes,rear.image().bytes);
+      assert.equal(sea.image().mode,2);
+      assert.ok(sea.tintColor().isEqual_(glass.tintColor()));
+      assert.deepEqual(displayed(m),percent?['76']:[]);
+      assert.deepEqual(hidden(m),[true,true,true]);
+      assert.equal(decoded,first);
+      assert.ok(swimGroup(actor));
+      for(const g of aquariumTracks(m)) for(const ch of g.animations) {
+        assert.equal(ch.times[0],0); assert.equal(ch.times.at(-1),1);
+        assert.equal(ch.values.length,ch.times.length);
+        assert.ok(ch.values.every(Number.isFinite));
+      }
+    }
+    m.toggle(false);
+  }
+});
+test('Aquarium water follows exact charge, stops hidden waves at zero, and shimmers at full',()=>{
+  for(const tank of aquariumCases) {
+    const m=boot({design:'Aquarium',tank});
+    const [rear,sea,fizz,actor,,glass,value,bolt]=panel(m).children;
+    for(const [pct,charging] of [[50,0],[20,0],[0,0],[1,0],[0,1],[16,1],[98,1],[100,1],[100,0],[51,0]]) {
+      Object.assign(m.state,{charge:pct/100,charging}); event(m); m.tick(300);
+      const low=pct<=20 && !charging;
+      assert.equal(value.text(),String(pct));
+      assert.equal(sea.isHidden(),!pct);
+      assert.equal(rear.isHidden(),!pct);
+      assert.equal(!!swimGroup(sea),pct>0&&pct<100);
+      assert.equal(!!swimGroup(rear),!low&&pct>0&&pct<100);
+      assert.equal(!!swimGroup(fizz),!!charging&&pct<100);
+      assert.equal(!!swimGroup(glass),pct===100);
+      assert.equal(fizz.isHidden(),!charging||pct===100);
+      assert.equal(!!bolt.isHidden(),!charging);
+      assert.equal(actor.alpha(),low ? .8 : 1);
+      assert.equal(swimGroup(actor).duration,pct===100?9.6:low?14.4:charging?5.4:7.2);
+      const y=sea.frame()[1];
+      if(pct===100) assert.ok(y+2<0);
+      else assert.ok(Math.abs(y+1.5-22*(1-pct/100))<1e-5);
+    }
+    m.toggle(false);
+  }
+});
+test('Changing transparency leaves motion intact, speed and resume preserve phase',()=>{
+  for(const tank of aquariumCases) {
+    const m=boot({design:'Aquarium',tank,color:'Original'});
+    const root=panel(m),[,sea,,actor]=root.children,g=swimGroup(actor);
+    m.tick(750);
+    m.setPrefs({clarity:90});
+    assert.equal(panel(m),root);
+    assert.equal(swimGroup(actor),g);
+    assert.ok(Math.abs(sea.alpha()-.1)<1e-5);
+    m.setPrefs({speed:150,clarity:0});
+    const h=swimGroup(actor);
+    assert.equal(sea.alpha(),1);
+    assert.equal(h.duration,4.8);
+    const phase=((g.offset+.75)%g.duration)/g.duration;
+    assert.ok(Math.abs(h.offset/h.duration-phase)<1e-5);
+    m.setPrefs({swim:'Off'});
+    assert.equal(aquariumTracks(m).length,0);
+    m.tick(5000);m.setPrefs({swim:'Always',speed:50});
+    const j=swimGroup(actor);
+    assert.equal(j.duration,14.4);
+    assert.ok(Math.abs(j.offset/j.duration-phase)<1e-5);
+    m.toggle(false);
+  }
+});
+test('Unavailable Aquarium effects fall back to working readings and leave no partial animations',()=>{
+  for(const tank of aquariumCases){
+    let attempts=0;
+    const m=boot({design:'Aquarium',tank},undefined,x=>{
+      const group=x.api.cls('CAAnimationGroup'),create=group.animation;
+      group.animation=()=>{
+        if (++attempts===3) throw Error('Unavailable effect');
+        return create();
+      };
+    });
+    m.state.charge=.51;event(m);layout(m);m.tick(500);
+    assert.equal(attempts,3);
+    assert.equal(aquariumTracks(m).length,0);
+    assert.deepEqual(displayed(m),['51']);
+    assert.equal(m.timers.size,0);
+    m.toggle(false);
+    const bare=boot({design:'Aquarium',tank},undefined,x=>{x.api.cls('UIImage').imageWithData_=undefined;});
+    assert.deepEqual(displayed(bare),['76']);
+    assert.equal(panel(bare).children[0].frame()[2],62*76/100);
+    assert.equal(aquariumTracks(bare).length,0);
+    bare.toggle(false);
+    assert.deepEqual(hidden(bare),[false,false,false]);
+  }
+});
+
+test('Aquarium stops and resumes when a status row fades without being hidden',()=>{
+  for(const tank of aquariumCases) {
+    const m=boot({design:'Aquarium',tank},undefined,onMobile);
+    for(const alpha of [0,.75,0,1]){
+      m.bar.setAlpha_(alpha);
+      layout(m);m.tick(300);
+      assert.equal(aquariumTracks(m).length>0,alpha>0,tank);
+    }
+    const a=controlRow(m),b=controlRow(m,{wide:true}),cc=a.cc;
+    cc.expandedStatusBar=()=>b.bar;
+    cc.compactTrailingAlpha=()=>a.bar.alpha();
+    cc.expandedTrailingAlpha=()=>b.bar.alpha();
+    cc.addSubview_(b.bar);
+    m.fire(b.bar.name,'didMoveToWindow',b.bar);
+    for(const mix of [0,.25,.5,1,0,1,0]){
+      a.bar.setAlpha_(1-mix);b.bar.setAlpha_(mix);
+      m.fire(cc.name,'setExpandedTrailingAlpha:',cc,mix);
+      assert.equal(aquariumTracks(m,a.root()).length>0,mix<.5,tank);
+      assert.equal(aquariumTracks(m,b.root()).length>0,mix>=.5,tank);
+    }
+    m.toggle(false);
+  }
 });
