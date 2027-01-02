@@ -136,6 +136,7 @@ function phone(options={}) {
       impactOccurred(){pulses.push({at:now});},impactOccurredWithIntensity_(strength){pulses.push({at:now,strength});}})},
     CAKeyframeAnimation:{animationWithKeyPath_:animation},CAAnimationGroup:{animation:()=>animation()}
   };
+  if(options.recent)classes[options.recent.owner]=shared({recentAppLayouts:options.recent.layouts});
   const cache=new Map();
   function cls(name){
     if(missing.includes(name))return null;
@@ -1554,5 +1555,133 @@ test('mixed batches preserve only the custom scene during a tentative exit',()=>
     clean(p);
     assert.match(p.logs.at(-1),/ended \(complete,.*exit canceled/);
     if(first==='Chomp')assert.equal(p.haptics,7);
+  }
+});
+
+function switcherCard(p){
+  const b=p.card({committed:true});
+  const host=p.make('SwitcherHost',p.win.bounds(),p.win);
+  host.addSubview_(b.container);
+  b.container.nextResponder=()=>host;
+  host.nextResponder=()=>p.controller;
+  p.controller.viewIfLoaded=()=>host;
+  return b;
+}
+
+test('all five last-card effects finish before a simulated 780ms switcher exit',()=>{
+  for(const animation of scenes)for(const speed of ['Normal','Fast','Slow'])for(const via of ['release','coast','close']){
+    const p=phone({resident:true,prefs:{animation,speed,haptics:true,diagnostics:true}});
+    const b=switcherCard(p);
+    let remaining=1;
+    p.controller.appLayouts=()=>Array(remaining).fill({});
+    if(via==='release')release(b);
+    if(via==='coast')b.fire(coast,b.scroll);
+    if(via!=='close')p.tick(.05);
+    b.kill();
+    remaining=0;
+    b.fire('prepareForReuse');
+    b.container.removeFromSuperview();
+    assert.equal(groups(p,'cover').length,1);
+    const lip=groups(p,'island')[0];
+    const times=key(lip,'position.x').times;
+    for(const {animation:a} of p.animations){
+      assert.equal(a.duration,.70);
+      for(const t of a.tracks||[])assert.equal(t.duration,.70);
+    }
+    p.tick(via==='close'?.68:.63);
+    p.invoke(p.controller.name,'viewWillDisappear:',p.controller,true);
+    assert.ok(lip.layer.view.window()===p.win);
+    p.tick(.10);
+    p.win.setHidden_(true);
+    p.invoke(p.controller.name,'viewDidDisappear:',p.controller,true);
+    assert.equal(lip.layer.view.window(),null);
+    assert.match(p.logs.at(-1),/ended \(complete, 735\/700ms/);
+    assert.equal(p.haptics,animation==='Air Mail'?6:7);
+    for(const pulse of p.pulses)assert.ok(times.some(t=>Math.round(t*700)===pulse.at));
+    if(animation==='Chomp'){
+      assert.deepEqual(p.pulses.filter(t=>t.strength>.6).map(t=>t.at),[190,359,522]);
+      assert.equal(p.pulses.at(-1).at,617);
+    }
+    clean(p);
+  }
+});
+
+test('original effects never check the number of cards, even when swiping the last one',()=>{
+  const durations=[.48,.64,.73,.76,.76,.69,.79,.86,.84,.79,.94];
+  for(const [i,normal] of durations.entries())for(const [speed,scale] of [['Fast',.75],['Normal',1],['Slow',1.35]]){
+    const animation=names[i];
+    const p=phone({resident:true,prefs:{animation,speed,haptics:true}});
+    let reads=0;
+    p.controller.appLayouts=()=>{reads++;return [{}];};
+    for(const early of [true,false]){
+      const b=switcherCard(p);
+      b.container.nextResponder=()=>{reads++;return p.controller;};
+      if(early)release(b);
+      b.kill();
+      approx(groups(p,'island').at(-1).animation.duration,normal*scale);
+      clean(p);
+    }
+    assert.equal(reads,0,animation);
+  }
+});
+
+test('custom speed is chosen per swipe and only a known single card gets the cap',()=>{
+  for(const animation of scenes){
+    const p=phone({prefs:{animation,speed:'Slow'}});
+    const ordinary=switcherCard(p);
+    p.controller.appLayouts=()=>[{},{}];
+    ordinary.kill();
+    const duration=groups(p,'island')[0].animation.duration;
+    assert.ok(duration>1);
+    clean(p);
+    for(const [layouts,isFinal] of [[[{}],true],[[],false],[null,false],[{length:1},false],
+      [{respondsToSelector_:s=>s==='count',count:()=>1},true],[[{},{},{}],false]]){
+      p.controller.appLayouts=()=>layouts;
+      const b=switcherCard(p);
+      release(b);b.kill();
+      assert.equal(groups(p,'island').at(-1).animation.duration,isFinal?.70:duration);
+      clean(p);
+    }
+  }
+});
+
+test('early releases can use the recent layouts when there is no controller in the responder chain',()=>{
+  for(const owner of ['SBMainSwitcherControllerCoordinator','SBMainSwitcherViewController']){
+    const recent={owner,layouts:()=>[{}]};
+    const p=phone({recent,prefs:{animation:'Chomp'}});
+    const b=p.card({committed:true});
+    b.container.nextResponder=()=>b.container;
+    release(b);
+    assert.equal(groups(p,'island')[0].animation.duration,.70);
+    clean(p);
+    const other=switcherCard(p);
+    p.controller.appLayouts=()=>[{},{}];
+    release(other);
+    assert.equal(groups(p,'island').at(-1).animation.duration,1.08);
+    clean(p);
+  }
+});
+
+test('Random and the in-switcher picker apply last-card timing to the resolved effect only',()=>{
+  for(const method of ['Random','Pick in Switcher']){
+    const p=phone({prefs:{animation:method,diagnostics:true}});
+    p.controller.appLayouts=()=>[{}];
+    const seen=new Set();
+    for(const name of names){
+      if(method==='Pick in Switcher'){
+        transition(p,2);
+        const [button,...options]=picker(p).children;
+        button.tap();options[names.indexOf(name)].tap();
+      }
+      p.card().kill();
+      const selected=names.find(n=>p.logs.at(-1).includes(n+' via close'));
+      assert.ok(selected);
+      const custom=scenes.includes(selected);
+      seen.add(custom);
+      assert.equal(groups(p,'island').at(-1).animation.duration===.70,custom);
+      if(method==='Pick in Switcher')p.invoke(p.controller.name,'viewWillDisappear:',p.controller,true);
+      clean(p);
+    }
+    assert.equal(seen.size,2);
   }
 });

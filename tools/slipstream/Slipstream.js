@@ -1,4 +1,4 @@
-// Slipstream 1.0.4 • Strezzy / JinSB
+// Slipstream 1.0.5 • Strezzy / JinSB
 // SPDX-License-Identifier: GPL-3.0-only
 // Inspired by Swallow by Billie (https://github.com/Billie0x/Swallow).
 // Original JinSB implementation. SpringBoard always owns the drag and dismissal.
@@ -1525,6 +1525,34 @@ function play(id,beats,duration){
   if(feedback.prepare)generator.prepare();
   nextBeat(id);
 }
+// Read the switcher's model before the swiped card leaves it. Counting
+// mounted views would miss offscreen cards and include recycled ones.
+function layoutCount(owner,selector){
+  const layouts=read(owner,selector);
+  const count=Array.isArray(layouts)?layouts.length:read(layouts,'count');
+  return Number.isSafeInteger(count)&&count>=0?count:null;
+}
+function sceneCardCount(card,controller){
+  // An early drag release can start playback before killContainer:forReason:.
+  // Find the owning controller in that case, with a bounded responder walk.
+  if(!controller){
+    const type=cls(Switcher);
+    let node=card;
+    for(let i=0;type&&node&&i<24;i++){
+      const next=read(node,'nextResponder');
+      if(!next||same(next,node))break;
+      if(attempt(()=>next.isKindOfClass_(type))){controller=next;break;}
+      node=next;
+    }
+  }
+  const local=layoutCount(controller,'appLayouts');
+  if(local!==null)return local;
+  for(const name of ['SBMainSwitcherControllerCoordinator','SBMainSwitcherViewController']){
+    const count=layoutCount(read(cls(name),'sharedInstance'),'recentAppLayouts');
+    if(count!==null)return count;
+  }
+  return null;
+}
 function start(card,via,controller=null){
   if(!card)return;
   const active=live.find(item=>same(item.card,card));
@@ -1560,7 +1588,11 @@ function start(card,via,controller=null){
   const captured=clock===null?0:Date.now()-clock;
   // Refresh on the actual gesture too, even if JinSB skipped a callback.
   const {animation,speed,haptics}=refresh(), mode=choose(animation);
-  const duration=effects[mode].duration*(speed==='Slow'?1.35:speed==='Fast'?.75:1);
+  const selected=effects[mode].duration*(speed==='Slow'?1.35:speed==='Fast'?.75:1);
+  // The last card can take the entire switcher window with it. Give only
+  // the five custom scenes a shorter timeline, shared by art, Island and taps.
+  const cards=effects[mode].scene?attempt(()=>sceneCardCount(card,controller)):null;
+  const duration=cards===1?Math.min(selected,.70):selected;
   const stage=box(bounds), render=effects[mode].tiles||effects[mode].sheet||effects[mode].scene?mosaic:assemble;
   const beats=rhythm(mode,frame,cut), tracks=[];
   let lip;
@@ -1585,7 +1617,8 @@ function start(card,via,controller=null){
   if(!present(item))return;
   lastMode=mode;
   if(clock!==null)trace(mode+' via '+via+', capture '+captured+' ms, total setup '+(Date.now()-clock)+' ms, #'+item.id+
-    (item.started===null?' waiting':' playing'));
+    (item.started===null?' waiting':' playing')+
+    (effects[mode].scene?', cards '+(cards??'unknown')+', duration '+item.ms+'ms':''));
 }
 
 function watch(name,sel,fn,before=false){
