@@ -16,6 +16,8 @@ function phone(options={}) {
   Object.assign(prefs,options.prefs);
   const hooks=new Map(), timers=[], calls=[], logs=[], animations=[], snapshots=[], gone=[], pulses=[];
   let now=0, notify, switched, locked=false, lit=true, seed=12345;
+  const transactions=[];
+  let inBatch=false;
   const math=Object.create(Math);
   math.random=()=>(seed=seed*16807%2147483647)/2147483647;
   function tick(seconds) {
@@ -24,8 +26,10 @@ function phone(options={}) {
       timers.sort((a,b)=>a.at-b.at);
       const due=timers[0]?.at<=end;
       now=due?timers[0].at:end;
-      for(const {layer,key,animation:a,at} of animations)
-        if(at+a.duration<=now/1000 && layer.animations.get(key)===a)layer.animations.delete(key);
+      for(const {layer,key,animation:a,at} of animations){
+        const lifetime=key===cover?a.duration:Math.min(options.lifetime??Infinity,a.duration);
+        if(at+lifetime<=now/1000 && layer.animations.get(key)===a)layer.animations.delete(key);
+      }
       if(!due)return;
       assert.ok(n<1000,'runaway timer');
       timers.shift().fn();
@@ -56,7 +60,7 @@ function phone(options={}) {
     setStrokeColor_(color){this.stroke=color;}
     setLineWidth_(value){this.lineWidth=value;}
     isHidden(){return this.hidden();}
-    window(){return this===win?win:this.parent?.window()??null;}
+    window(){return windows.includes(this)?this:this.parent?.window()??null;}
     screen(){return screen;}
     windowScene(){return scene;}
     superview(){return this.parent??null;}
@@ -78,9 +82,14 @@ function phone(options={}) {
     convertTime_fromLayer_(seconds){return seconds*(options.rate??1)-125.75;}
     setSpeed_(value){this.speed=value;}
     addAnimation_forKey_(animation,key){
-      this.animations.set(key,animation);animations.push({layer:this,key,animation,at:now/1000});
+      const record={layer:this,key,animation,at:now/1000};
+      animation.beginTime=()=>this.convertTime_fromLayer_(25000+record.at);
+      this.animations.set(key,animation);animations.push(record);
     }
-    animationForKey_(key){return this.animations.get(key)??null;}
+    animationForKey_(key){
+      const a=this.animations.get(key);
+      return a?object({beginTime:a.beginTime,duration:()=>a.duration}):null;
+    }
     removeAnimationForKey_(key){this.animations.delete(key);}
     removeAllAnimations(){this.animations.clear();}
     snapshotViewAfterScreenUpdates_(after){return snapshot(this,this.bounds(),after);}
@@ -101,6 +110,7 @@ function phone(options={}) {
     snapshots.push({source,rect:Array.from(r),after,insets,view});return view;
   }
   const win=make(host,[0,0,width,height]);
+  const windows=[win];
   if(options.safeInsets)win.safeAreaInsets=()=>options.safeInsets;
   function button(){
     const label=make('UILabel');
@@ -118,9 +128,16 @@ function phone(options={}) {
   }
   const rgba=(...components)=>object({components,CGColor:()=>components});
   const animation=path=>object({path,setValues_(v){this.values=Array.from(v);},setKeyTimes_(t){this.times=Array.from(t);},
-    setDuration_(d){this.duration=d;},setAnimations_(a){this.tracks=Array.from(a);}});
+    setDuration_(d){this.duration=d;},setAnimations_(a){this.tracks=Array.from(a);},
+    copy(){return object({...this});},setTimeOffset_(n){this.offset=n;}});
   const shared=m=>({sharedInstance:()=>object(m)});
   const classes={
+    NSProcessInfo:{processInfo:()=>object({systemUptime:()=>25000+now/1000})},
+    CATransaction:{
+      begin(){assert.equal(inBatch,false);inBatch=true;transactions.push('begin');},
+      setDisableActions_(value){assert.ok(inBatch&&value);transactions.push('disable');},
+      commit(){assert.ok(inBatch);inBatch=false;transactions.push('commit');}
+    },
     UIButton:{buttonWithType_:button},
     UIFont:{systemFontOfSize_:size=>({size})},
     NSData:{alloc:()=>({initWithBase64EncodedString_options_:s=>Buffer.from(s,'base64')})},
@@ -130,7 +147,24 @@ function phone(options={}) {
       closePath(){this.closed=true;},CGPath(){return this.pts;}})},
     SBLockScreenManager:shared({isUILocked:()=>locked,isLockScreenVisible:()=>locked}),
     SBBacklightController:shared({screenIsOn:()=>lit}),
-    UIScreen:{mainScreen:()=>screen},UIApplication:{sharedApplication:()=>object({keyWindow:()=>win,windows:()=>[win]})},
+    UIScreen:{mainScreen:()=>screen},UIApplication:{sharedApplication:()=>object({keyWindow:()=>win,windows:()=>windows})},
+    UIViewController:{new(){
+      const root=make('UIView',win.bounds());
+      return object({view:()=>root});
+    }},
+    UIWindow:{alloc:()=>Object.assign(make('UIWindow'),{
+      initWithWindowScene_(owner){
+        if(owner!==scene)return null;
+        windows.push(this);
+        this.setHidden_(true);
+        return this;
+      },
+      setRootViewController_(vc){
+        this.root?.removeFromSuperview();
+        this.root=vc?.view();
+        if(this.root)this.addSubview_(this.root);
+      }
+    })},
     UIColor:{colorWithRed_green_blue_alpha_:rgba,clearColor:()=>rgba(0,0,0,0),whiteColor:()=>rgba(1,1,1,1),blackColor:()=>rgba(0,0,0,1)},
     UIImpactFeedbackGenerator:{alloc:()=>object({initWithStyle_(style){this.style=style;return this;},prepare(){},
       impactOccurred(){pulses.push({at:now});},impactOccurredWithIntensity_(strength){pulses.push({at:now,strength});}})},
@@ -138,7 +172,7 @@ function phone(options={}) {
   };
   const cache=new Map();
   function cls(name){
-    if(missing.includes(name))return null;
+    if(missing.includes(name)||(name==='UIWindow'&&!options.overlay))return null;
     if(!cache.has(name))cache.set(name,object({name,new:()=>make(name),alloc:()=>make(name),
       instancesRespondToSelector_:sel=>!absent(name,sel),...classes[name]}));
     return cache.get(name);
@@ -165,7 +199,7 @@ function phone(options={}) {
     whenGone:(...args)=>{if(!options.resident)gone.push(args);},log:s=>logs.push(s),
     Date:class extends Date{static now(){return 1000000+now;}},Math:math
   },{timeout:1000});
-  return {win,card,controller,make,tick,hooks,invoke,sentinel,timers,calls,logs,animations,snapshots,gone,pulses,get haptics(){return pulses.length;},
+  return {win,windows,transactions,card,controller,make,tick,hooks,invoke,sentinel,timers,calls,logs,animations,snapshots,gone,pulses,get haptics(){return pulses.length;},
     deliverWithoutCallback(fields){Object.assign(prefs,fields);},
     setCut(value){cut=value;},toggle(on){switched(on);},change(fields){Object.assign(prefs,fields);notify();},
     lock(on){locked=on;invoke('SBLockScreenManager','_sendUILockStateChangedNotification',null);},
@@ -179,7 +213,10 @@ const release=b=>b.fire(drag,b.scroll,true);
 const cover='slipstream.cover';
 const scenes=['Chomp','Cardistry','Air Mail','Unzip','Abduction'];
 const names=['Glitch','Genie','Pixels','Fold','Vortex','Noodles','Liquid','Ink','Burn','Shatter','Smoke',...scenes];
-const groups=(p,id)=>p.animations.filter(a=>a.key==='slipstream.'+id);
+// A continuation reuses the original layer and key. Count the actual
+// pieces here, and check the replacement intervals separately below.
+const continuation=a=>!!a.animation.tracks?.[0]?.tracks;
+const groups=(p,id)=>p.animations.filter(a=>a.key==='slipstream.'+id&&!continuation(a));
 const key=(a,k)=>a.animation.tracks.find(t=>t.path===k);
 const approx=(a,b)=>assert.ok(Math.abs(a-b)<1e-6,a+' != '+b);
 function clean(p){
@@ -187,7 +224,15 @@ function clean(p){
   assert.equal(p.timers.length,0);
   for(const {layer,key} of p.animations)assert.ok(!layer.animations.has(key),'active '+key);
   assert.ok(!walk(p.win).some(v=>v.name==='Snapshot'||v.name==='UIView'));
-  for(const [dock] of p.gone){
+  for(const overlay of p.windows.slice(1)){
+    assert.ok(overlay.isHidden());
+    assert.ok(!walk(overlay).some(v=>v.name==='Snapshot'||v.name==='UIImageView'));
+  }
+  for(const [dock,selector] of p.gone){
+    if(p.windows.slice(1).includes(dock)){
+      assert.equal(selector,'setHidden:');
+      continue;
+    }
     assert.equal(dock.superview(),null);
     if(dock.children[0]?.name==='UIButton'){
       assert.equal(dock.children.length,names.length+1);
@@ -1106,7 +1151,7 @@ test('rapid Island scenes finish in order with complete haptics while iOS closes
   for(const order of [['Chomp','Abduction','Chomp'],['Abduction','Chomp','Abduction']]){
     const p=phone({resident:true,prefs:{haptics:true}});
     const mounted=()=>groups(p,'island').filter(a=>a.layer.view.window()===p.win);
-    const bodies=()=>p.animations.filter(a=>['slipstream.gobbler','slipstream.saucer'].includes(a.key));
+    const bodies=()=>p.animations.filter(a=>!continuation(a)&&['slipstream.gobbler','slipstream.saucer'].includes(a.key));
     for(const [i,animation] of order.entries()){
       p.tick([0,.22,.25][i]);
       p.change({animation});
@@ -1254,5 +1299,248 @@ test('lock, screen off, disable and switcher exit discard waiting scenes and the
     assert.equal(groups(p,'saucer').length,0);
     assert.equal(p.haptics,count);
     clean(p);
+  }
+});
+
+test('a different switcher controller leaving the same window or already detached does not cancel a kill',()=>{
+  for(const detached of [false,true]){
+    const p=phone({resident:true,prefs:{animation:'Chomp',haptics:true}});
+    p.controller.viewIfLoaded=()=>p.win;
+    const card=p.card({committed:true});
+    release(card);card.kill();card.fire('prepareForReuse');
+    const face=groups(p,'gobbler')[0],other=p.make(p.controller.name);
+    const unrelated=p.make('SwitcherHost',p.win.bounds(),detached?null:p.win);
+    other.viewIfLoaded=()=>unrelated;
+    p.tick(.74); // Halfway into the third bite.
+    p.invoke(other.name,'viewWillDisappear:',other,true);
+    p.tick(.25);
+    assert.ok(face.layer.view.window()===p.win);
+    assert.ok(face.layer.animationForKey_(face.key));
+    assert.equal(p.haptics,7);
+    clean(p);
+  }
+});
+
+test('loss of the first key does not detach later tracks after a delayed native commit',()=>{
+  for(const animation of ['Chomp','Unzip']){
+    const p=phone({resident:true,prefs:{animation}});
+    p.card().kill();
+    const first=p.animations.find(a=>a.key!==cover);
+    const last=groups(p,animation==='Chomp'?'gobbler':'Unzip').at(-1);
+    const duration=last.animation.duration;
+    // Model a later render commit, without changing any animation's duration.
+    for(const a of p.animations)if(a.key!==cover)a.at+=.25;
+    p.tick(.25+.68*duration);
+    first.layer.removeAnimationForKey_(first.key);
+    p.tick(.32*duration-.13); // Past the JS deadline, still 130 ms of native motion left.
+    assert.ok(last.layer.animationForKey_(last.key));
+    assert.ok(last.layer.view.window()===p.win,animation);
+    clean(p);
+  }
+});
+
+test('resident custom effects keep moving and finish their haptics after the switcher clears its own animations',()=>{
+  // Some effects finish on particles or a face after the app itself has vanished.
+  const endings={Chomp:'gobbler',Abduction:'saucer'};
+  for(const animation of scenes)for(const speed of ['Fast','Normal','Slow']){
+    const p=phone({overlay:true,resident:true,prefs:{animation,speed,haptics:true}});
+    const id=endings[animation]||animation;
+    let baseline;
+    for(const interrupted of [false,true]){
+      const before=p.haptics;
+      const card=p.card({committed:true});
+      release(card);card.kill();card.fire('prepareForReuse');
+      const lip=groups(p,'island').at(-1),duration=lip.animation.duration;
+      const overlay=lip.layer.view.window();
+      assert.ok(overlay&&overlay!==p.win,animation+' needs an isolated playback window');
+      assert.equal(p.windows.length,2);
+      assert.ok(overlay.windowScene()===p.win.windowScene());
+      assert.ok(overlay.windowLevel()>p.win.windowLevel());
+      assert.equal(overlay.userInteractionEnabled(),false);
+      p.tick(duration*.68);
+      if(interrupted)for(const v of walk(p.win))v.layer().removeAllAnimations();
+      p.tick(duration*.18);
+      assert.ok(!overlay.isHidden()&&overlay.alpha()>0);
+      assert.ok(lip.layer.animationForKey_(lip.key));
+      // Look for visible artwork with an active animation, not just a mounted container.
+      const visible=groups(p,id).some(a=>{
+        if(a.layer.view.window()!==overlay||!a.layer.animationForKey_(a.key))return false;
+        const {times,values}=key(a,'opacity');
+        const i=times.findIndex(t=>t>=.86);
+        return values[i-1]>0||values[i]>0;
+      });
+      assert.ok(visible,animation+' '+speed+' lost its ending');
+      p.tick(duration*.13);
+      const hits=p.pulses.slice(before).map(b=>[b.at-Math.round(lip.at*1000),b.strength]);
+      assert.ok(hits.length>=3&&hits.at(-1)[0]>duration*680);
+      if(interrupted)assert.deepEqual(hits,baseline);
+      else baseline=hits;
+      clean(p);
+      assert.equal(lip.layer.view.window(),null);
+    }
+  }
+});
+
+test('isolated playback hides immediately on a real exit, lock, screen off or disable',()=>{
+  for(const reason of ['exit','lock','off','disable']){
+    const p=phone({overlay:true,resident:true,prefs:{animation:'Chomp',haptics:true}});
+    p.controller.viewIfLoaded=()=>p.win;
+    p.card().kill();p.tick(.22);p.card().kill();p.tick(.49);
+    const overlay=groups(p,'gobbler')[0].layer.view.window(),count=p.haptics;
+    assert.ok(overlay&&overlay!==p.win&&!overlay.isHidden());
+    if(reason==='exit')p.invoke(p.controller.name,'viewWillDisappear:',p.controller,true);
+    if(reason==='lock')p.lock(true);
+    if(reason==='off')p.screenOn(false);
+    if(reason==='disable')p.toggle(false);
+    assert.ok(overlay.isHidden());
+    assert.ok(!p.win.isHidden());
+    clean(p);
+    assert.equal(groups(p,'gobbler').length,1);
+    assert.equal(p.haptics,count);
+  }
+});
+
+test('same-layout transitions preserve the last visible frames and haptics on spaced resident swipes',()=>{
+  for(const animation of ['Chomp','Unzip']){
+    const p=phone({overlay:true,resident:true,prefs:{animation,haptics:true,diagnostics:true}});
+    const host=p.make('SwitcherHost',p.win.bounds(),p.win);
+    transition(p,2,'End',host);
+    let baseline;
+    for(let i=0;i<4;i++){
+      const start=p.haptics;
+      const card=p.card({committed:true});
+      release(card);
+      if(i!==2)card.kill(); // Can be observed through the release hooks alone.
+      card.fire('prepareForReuse');
+      const lip=groups(p,'island').at(-1),seconds=lip.animation.duration;
+      const tail=animation==='Chomp'?groups(p,'jaws').at(-1):groups(p,'Unzip').at(-15);
+      p.tick(.68*seconds);
+      if(i>0){
+        transition(p,2,'Begin',host);
+        p.invoke(p.controller.name,'viewWillDisappear:',p.controller,true);
+        for(const view of walk(p.win))view.layer().removeAllAnimations();
+        p.invoke(p.controller.name,'viewDidDisappear:',p.controller,true);
+        transition(p,2,'End',host);
+      }
+      p.tick(.22*seconds);
+      assert.equal(tail.layer.view.window(),p.windows[1]);
+      assert.ok(tail.layer.animationForKey_(tail.key));
+      assert.equal(p.windows[1].isHidden(),false);
+      p.tick(.12*seconds);
+      const taps=p.pulses.slice(start).map(t=>[t.at-Math.round(lip.at*1000),t.strength]);
+      assert.equal(taps.length,7);
+      assert.ok(taps.at(-1)[0]>seconds*860);
+      if(i===0)baseline=taps;
+      else assert.deepEqual(taps,baseline);
+      clean(p);
+      assert.match(p.logs.at(-1),/ended \(complete, .*overlay, continuations 1, taps 7\/7/);
+    }
+  }
+});
+
+test('an actual layout exit or a detached owner stops playback even with queued scenes',()=>{
+  for(const reason of ['home','detached','dismissed','lock','disable']){
+    const p=phone({overlay:true,resident:true,prefs:{animation:'Chomp',haptics:true}});
+    const host=p.make('SwitcherHost',p.win.bounds(),p.win);
+    transition(p,2,'End',host);
+    p.card().kill();
+    p.tick(.24);
+    p.card().kill();
+    const count=p.haptics;
+    if(reason==='home')transition(p,1,'Begin',host);
+    if(reason==='detached'){
+      p.invoke(p.controller.name,'viewWillDisappear:',p.controller,true);
+      host.removeFromSuperview();
+      p.invoke(p.controller.name,'viewDidDisappear:',p.controller,true);
+    }
+    if(reason==='dismissed'){
+      p.controller.isBeingDismissed=()=>true;
+      p.invoke(p.controller.name,'viewWillDisappear:',p.controller,true);
+    }
+    if(reason==='lock')p.lock(true);
+    if(reason==='disable')p.toggle(false);
+    assert.ok(p.windows[1].isHidden());
+    clean(p);
+    assert.equal(p.haptics,count);
+    assert.equal(groups(p,'gobbler').length,1);
+  }
+});
+
+test('short independent native lifetimes still play the original paths at the original speed',()=>{
+  // A fault injection near the reported cutoff, not an asserted iOS timeout.
+  const durations={Chomp:1.08,Cardistry:1.06,'Air Mail':.96,Unzip:.99,Abduction:1.02};
+  for(const animation of scenes)for(const [speed,scale] of [['Normal',1],['Slow',1.35],['Fast',.75]]){
+    const duration=durations[animation]*scale;
+    const prefs={animation,speed,haptics:true};
+    const original=phone({resident:true,prefs,missing:['setTimeOffset:']});
+    original.card().kill();clean(original);
+    const p=phone({resident:true,overlay:true,lifetime:.78,prefs});
+    const card=p.card({committed:true});
+    release(card);card.kill();card.fire('prepareForReuse');
+    const pieces=p.animations.filter(a=>a.key!==cover);
+    assert.ok(pieces.length);
+    for(const a of pieces)approx(a.animation.duration,duration);
+    const sampleMs=Math.round(duration*1000)-5;
+    // Inspect the live keys through each handoff and almost to the final frame.
+    let elapsed=0;
+    while(elapsed<sampleMs){
+      const step=Math.min(17,sampleMs-elapsed);
+      p.tick(step/1000);elapsed+=step;
+      for(const {layer,key} of pieces){
+        assert.ok(layer.animations.has(key),animation+' '+speed+' lost '+key+' at '+elapsed);
+        assert.ok(layer.view.window()===p.windows[1]);
+      }
+    }
+    const passes=duration>1.20?2:1;
+    for(const original of pieces){
+      const intervals=p.animations.filter(a=>a.layer===original.layer&&a.key===original.key);
+      assert.equal(intervals.length,passes+1);
+      let start=0;
+      for(const current of intervals.slice(1)){
+        const inner=current.animation.tracks[0];
+        assert.ok(current.at-start<.78);
+        approx(inner.offset,current.at);
+        approx(inner.duration,duration);
+        approx(current.at+current.animation.duration,duration);
+        assert.deepEqual(inner.tracks,original.animation.tracks);
+        start=current.at;
+      }
+    }
+    assert.deepEqual(p.pulses,original.pulses);
+    assert.equal(p.transactions.length,(passes+1)*3);
+    assert.equal(p.calls.filter(a=>a.sel==='killContainer:forReason:').length,1);
+    clean(p);
+  }
+});
+
+test('a late continuation uses native time and never rewinds or drops a late first commit',()=>{
+  const p=phone({resident:true,overlay:true,prefs:{animation:'Chomp',haptics:false}});
+  p.card().kill();
+  for(const a of p.animations)if(a.key!==cover)a.at+=.11;
+  p.timers.find(t=>t.at<900).at+=83;
+  p.tick(.7);
+  const second=p.animations.find(a=>a.key==='slipstream.jaws'&&continuation(a));
+  approx(second.at,.623);
+  approx(second.animation.tracks[0].offset,.513);
+  approx(second.at+second.animation.duration,1.19);
+  p.tick(.46);
+  assert.ok(second.layer.animationForKey_(second.key));
+  assert.ok(!p.windows[1].isHidden());
+  clean(p);
+});
+
+test('the eleven original effects keep their existing window, durations and one native pass',()=>{
+  const durations=[.48,.64,.73,.76,.76,.69,.79,.86,.84,.79,.94];
+  for(const [i,animation] of names.slice(0,11).entries()){
+    const p=phone({overlay:true,resident:true,prefs:{animation,haptics:true}});
+    p.card().kill();
+    const initial=p.animations.length;
+    const lip=groups(p,'island')[0];
+    assert.equal(lip.layer.view.window(),p.win);
+    approx(lip.animation.duration,durations[i]);
+    clean(p);
+    assert.equal(p.windows.length,1);
+    assert.equal(p.animations.length,initial);
+    assert.equal(p.transactions.length,0);
   }
 });

@@ -2,7 +2,7 @@
   "id": "io.github.strezzy.slipstream",
   "name": "Slipstream",
   "author": "Strezzy",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "section": "Animations",
   "description": "Swipe an app card into a reactive Dynamic Island. Choose from 16 animations with synchronized haptics, including Chomp, Cardistry and Air Mail. Inspired by Swallow by Billie. iOS handles dismissal.",
   "prefs": [
