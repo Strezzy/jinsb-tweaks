@@ -1794,100 +1794,134 @@ test('the new Island shells stay on screen at 120 Hz for compact and taller noti
 });
 
 const rotationEffects=[...effects,...newEffects];
-const includeKey=name=>'random'+name.replaceAll(' ','');
-const includeOnly=(...names)=>Object.fromEntries(rotationEffects.map(n=>[includeKey(n),names.includes(n)]));
+// JinSB may still return values saved by 0.1.13 even after a row is removed.
+const oldSwitches=value=>Object.fromEntries(rotationEffects.map((name,i)=>[
+  'random'+name.replaceAll(' ',''),value(i)
+]));
 
 // Identify the chosen effect by what was presented, without exposing internal state.
-function nextLive(p){
-  const cursor=p.animations.length, b=p.banner({lines:1});
-  b.show();p.tick(1.4);b.hide();
-  const keys=p.animations.slice(cursor).map(a=>a.key);
-  restored(b);idle(p);
+function presentedEffect(animations){
+  const keys=animations.map(a=>a.key);
   const signatures=['taffy','drop','magnet','spring','trail','bubble','ring','wave'];
   const matches=signatures.flatMap((key,i)=>keys.includes('bannerflux.'+key)?[newEffects[i]]:[]);
   if(matches.length){
     assert.equal(matches.length,1);
     assert.ok(keys.includes('bannerflux.depart'));
+    assert.ok(!keys.includes('bannerflux.fracture'));
     return matches[0];
   }
   if(keys.includes('bannerflux.fracture')){
     assert.equal(keys.filter(k=>k==='bannerflux.fracture').length,24);
     return 'Glass Pill';
   }
-  assert.ok(p.animations.slice(cursor).some(a=>a.animation.duration===1.18));
+  assert.ok(animations.some(a=>a.animation.duration===1.18));
   return 'Jelly';
 }
+function nextLive(p){
+  const cursor=p.animations.length, b=p.banner({lines:1});
+  b.show();p.tick(1.4);b.hide();
+  restored(b);idle(p);
+  return presentedEffect(p.animations.slice(cursor));
+}
 function nextPreview(p,value){
+  const cursor=p.animations.length;
   p.change({test:value});
   const line=walk(p.windows[1]).find(v=>v.name==='UILabel' && /^Test notification/.test(v.text()));
   assert.ok(line);
   const name=line.text().split('·').at(-1).trim();
   idle(p);
+  assert.equal(presentedEffect(p.animations.slice(cursor)),name);
   return name;
 }
-test('Random offers a distinct, enabled switch for each supported animation',()=>{
-  const controls=pkg.prefs.filter(k=>k.key?.startsWith('random'));
-  assert.equal(controls.length,rotationEffects.length);
-  for(const effect of rotationEffects){
-    const setting=controls.find(v=>v.key===includeKey(effect));
-    assert.equal(setting.kind,'switch');
-    assert.ok(setting.title.includes(effect) && setting.title.includes('Random'));
-    assert.equal(setting.default,true);
+function checkRounds(sequence){
+  const count=rotationEffects.length;
+  assert.equal(sequence.length%count,0);
+  for(let i=1;i<sequence.length;i++)assert.notEqual(sequence[i],sequence[i-1]);
+  for(let i=0;i<sequence.length;i+=count){
+    const round=sequence.slice(i,i+count);
+    assert.deepEqual(new Set(round),new Set(rotationEffects));
+    if(i)assert.notDeepEqual(round,sequence.slice(i-count,i));
   }
+}
+test('only five settings remain, with Random in the animation picker',()=>{
+  assert.deepEqual(pkg.prefs.filter(p=>p.kind!=='note').map(p=>p.key),
+    ['island','fadeIsland','animation','expand','test']);
+  assert.deepEqual(pkg.prefs.find(p=>p.key==='animation').options,[...rotationEffects,'Random']);
+  assert.doesNotMatch(JSON.stringify(pkg.prefs),/included animation|pick two or more|all switches off/i);
   assert.ok(!JSON.stringify(pkg.prefs).includes('Soft Bounce'));
 });
 test('Random visits all ten effects once per shuffle without repeats at round boundaries',()=>{
   for(const island of [true,false]) for(const preview of [true,false]){
     const p=phone({animation:'Random',island});
     const sequence=Array.from({length:30},(_,i)=>preview?nextPreview(p,i%2===0):nextLive(p));
-    for(let i=1;i<sequence.length;i++)assert.notEqual(sequence[i],sequence[i-1]);
-    for(let i=0;i<sequence.length;i+=10)assert.deepEqual(new Set(sequence.slice(i,i+10)),new Set(rotationEffects));
-    assert.notDeepEqual(sequence.slice(0,10),sequence.slice(10,20));
+    checkRounds(sequence);
   }
 });
-test('Jelly and Ricochet alternate even with preview tests, repeated callbacks and cancelled swipes',()=>{
+test('old Random switches cannot exclude effects or restart a shuffle, even when all were off',()=>{
   for(const island of [true,false]){
-    const p=phone({island,animation:'Random',...includeOnly('Jelly','Ricochet')});
-    const first=nextLive(p);
-    assert.ok(['Jelly','Ricochet'].includes(first));
-    const second=first==='Jelly'?'Ricochet':'Jelly';
-    assert.ok([first,second].includes(nextPreview(p,true)));
-    p.lock(true);
-    const blocked=p.banner();blocked.show();blocked.hide();
-    p.lock(false);
-    const b=p.banner({lines:1}),cursor=p.animations.length;
-    b.platter.setFrame_([0,0,0,0]);b.fire('viewWillAppear:',true);b.fire('viewIsAppearing:',true);
-    b.platter.setFrame_(b.look.bounds());b.fire('viewDidLayoutSubviews');b.fire('viewDidAppear:',true);
-    p.tick(.17);
-    const started=p.animations.slice(cursor);
-    assert.equal(started.some(a=>a.key==='bannerflux.trail'),second==='Ricochet');
-    p.change({fadeIsland:false});p.change({fadeIsland:true});
-    b.fire('viewWillDisappear:',true);p.tick(.04);b.fire('viewDidAppear:',true);
-    p.change({island:!island});p.change({island});
-    p.tick(1.4);b.hide();restored(b);idle(p);
-    assert.equal(nextLive(p),first);
-    assert.equal(nextLive(p),second);
+    const p=phone({island,animation:'Random',...oldSwitches(()=>false)});
+    const live=[],previews=[];
+    for(let i=0;i<20;i++){
+      if(i===5)p.change(oldSwitches(index=>index%2));
+      live.push(nextLive(p));
+      previews.push(nextPreview(p,i%2===0));
+    }
+    checkRounds(live);
+    checkRounds(previews);
   }
 });
-test('rotation changes apply to the next banner and preserve the current Glass Pill exit',()=>{
+test('each accepted banner uses one turn despite delayed layout, repeated callbacks and a cancelled swipe',()=>{
   for(const island of [true,false]){
-    const p=phone({island,animation:'Random',...includeOnly('Glass Pill')});
-    const b=p.banner({lines:1});b.show();p.tick(.3);
-    p.change(includeOnly('Ricochet'));
-    p.tick(1.2);b.hide();
-    assert.equal(shards(p).length,24);
-    restored(b);idle(p);
-    assert.equal(nextLive(p),'Ricochet');
-    assert.equal(nextLive(p),'Ricochet');
-    p.change(includeOnly());
-    assert.equal(nextLive(p),'Jelly');
+    const p=phone({island,animation:'Random'}),live=[],previews=[];
+    for(let i=0;i<10;i++){
+      if(i%2===0){
+        previews.push(nextPreview(p,true),nextPreview(p,false));
+        p.lock(true);
+        const blocked=p.banner();blocked.show();blocked.hide();
+        p.lock(false);
+      }
+      const b=p.banner({lines:1}),cursor=p.animations.length;
+      b.platter.setFrame_([0,0,0,0]);b.fire('viewWillAppear:',true);b.fire('viewIsAppearing:',true);
+      b.platter.setFrame_(b.look.bounds());b.fire('viewDidLayoutSubviews');b.fire('viewDidAppear:',true);
+      b.fire('viewDidLayoutSubviews');b.fire('viewDidAppear:',true);
+      p.tick(.02);
+      p.change({fadeIsland:false});p.change({fadeIsland:true});
+      b.fire('viewWillDisappear:',true);p.tick(.04);b.fire('viewDidAppear:',true);
+      p.change({island:!island});p.change({island});
+      p.tick(1.4);b.hide();restored(b);idle(p);
+      live.push(presentedEffect(p.animations.slice(cursor)));
+    }
+    checkRounds(live);
+    checkRounds(previews);
+  }
+});
+test('switching from fixed to Random starts a fresh shuffle without repeating the last fixed effect',()=>{
+  for(const island of [true,false]) for(const preview of [true,false]){
+    const p=phone({island,animation:'Random'});
+    let value=false;
+    const next=()=>preview?nextPreview(p,value=!value):nextLive(p);
+    next();next();
     p.change({animation:'Taffy'});
-    assert.equal(nextLive(p),'Taffy');
-    p.change({animation:'Random',...includeOnly('Taffy','Jelly')});
-    assert.equal(nextLive(p),'Jelly');
-    p.change({...includeOnly('Jelly','Whiplash'),randomJelly:1,randomTaffy:0});
-    assert.equal(nextLive(p),'Whiplash');
-    assert.equal(nextLive(p),'Jelly');
+    assert.equal(next(),'Taffy');
+    assert.equal(next(),'Taffy');
+    p.change({animation:'Random'});
+    const sequence=Array.from({length:10},next);
+    assert.notEqual(sequence[0],'Taffy');
+    checkRounds(sequence);
+  }
+});
+test('stale switch changes during a banner cannot replace its Glass Pill exit',()=>{
+  for(const island of [true,false]){
+    const p=phone({island,animation:'Random'}),live=[];
+    for(let i=0;i<10;i++){
+      const cursor=p.animations.length,b=p.banner({lines:1});
+      b.show();p.tick(.3);
+      p.change(oldSwitches(index=>index===i));
+      p.tick(1.2);b.hide();restored(b);idle(p);
+      live.push(presentedEffect(p.animations.slice(cursor)));
+    }
+    checkRounds(live);
+    assert.equal(shards(p).length,24);
   }
 });
 

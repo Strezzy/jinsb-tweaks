@@ -1,4 +1,4 @@
-// Banner Flux 0.1.13 • Strezzy / JinSB
+// Banner Flux 0.1.14 • Strezzy / JinSB
 // SPDX-License-Identifier: GPL-3.0-only
 // Only decorates an existing, visible banner. iOS owns all notification data,
 // delivery, dismissal, gestures and navigation. The preview uses synthetic text.
@@ -42,31 +42,27 @@ function animation(){
 }
 // Keep the picker value separate from the effect assigned to this banner.
 // Only an accepted alert takes a turn. Test previews have their own bag.
-const liveRotation={}, previewRotation={};
+const liveRotation={bag:[]}, previewRotation={bag:[]};
 function chooseEffect(choice,rotation){
   if(choice!=='Random'){
-    rotation.key=null;
+    rotation.bag.length=0;
     rotation.last=choice;
     return choice;
   }
-  const pool=effects.filter(name=>{
-    const on=pref('random'+name.replace(/ /g,''));
-    return on==null || !!on;
-  });
-  if(!pool.length)pool.push('Jelly');
-  const key=pool.join('|');
-  if(rotation.key!==key || !rotation.bag.length){
-    for(let i=pool.length-1;i>0;i--){
+  const bag=rotation.bag;
+  if(!bag.length){
+    // Shuffle every available effect, including any disabled in 0.1.13.
+    bag.push(...effects);
+    for(let i=bag.length-1;i>0;i--){
       const j=Math.floor(Math.random()*(i+1));
-      [pool[i],pool[j]]=[pool[j],pool[i]];
+      [bag[i],bag[j]]=[bag[j],bag[i]];
     }
-    rotation.key=key;
-    rotation.bag=pool;
-  }
-  const bag=rotation.bag, end=bag.length-1;
-  if(end>0 && bag[end]===rotation.last){
-    const j=Math.floor(Math.random()*end);
-    [bag[end],bag[j]]=[bag[j],bag[end]];
+    // A fresh shuffle must not start with the previous banner's animation.
+    const end=bag.length-1;
+    if(end>0 && bag[end]===rotation.last){
+      const j=Math.floor(Math.random()*end);
+      [bag[end],bag[j]]=[bag[j],bag[end]];
+    }
   }
   rotation.last=bag.pop();
   return rotation.last;
