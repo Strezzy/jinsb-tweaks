@@ -1,0 +1,48 @@
+{
+  "id": "io.github.strezzy.slipstream",
+  "name": "Slipstream (Beta)",
+  "author": "Strezzy",
+  "version": "0.1.0",
+  "section": "Work in Progress, Don’t Download",
+  "description": "Swipe an app up in the App Switcher to pull its card into the Dynamic Island. An experimental JinSB adaptation inspired by Swallow by Billie. iOS handles dismissal.",
+  "prefs": [
+    {
+      "key": "animation",
+      "kind": "choice",
+      "title": "Animation",
+      "options": ["Glitch", "Genie", "Random"],
+      "default": "Glitch"
+    },
+    {
+      "key": "speed",
+      "kind": "choice",
+      "title": "Speed",
+      "options": ["Slow", "Normal", "Fast"],
+      "default": "Normal"
+    },
+    {
+      "key": "haptics",
+      "kind": "switch",
+      "title": "Haptic feedback",
+      "default": false
+    },
+    {
+      "kind": "note",
+      "title": "Test in portrait on an iPhone with a Dynamic Island. Swipe up on a single app card. A completed swipe closes the app as usual."
+    },
+    {
+      "kind": "note",
+      "title": "Random picks either effect on each swipe. Speed changes the animation only."
+    },
+    {
+      "key": "diagnostics",
+      "kind": "switch",
+      "title": "Log swipe diagnostics",
+      "default": false
+    },
+    {
+      "kind": "note",
+      "title": "If you only see the normal swipe, enable diagnostics, try again and check the JinSB log for Slipstream. Logs omit app names and card contents."
+    }
+  ]
+}
