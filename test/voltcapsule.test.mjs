@@ -353,7 +353,8 @@ const meterColor=root=>{
 test('Weeb style and motion are opt-in through Theme, preserving the original transparent Duo default',()=>{
   assert.deepEqual(json.prefs.filter(p=>p.kind==='choice').map(p=>p.title),['Theme','Color','Weeb style']);
   assert.deepEqual(choices('design'),['Duo','Duo Filled','Porcelain','Tinted Fill','Underline','Weeb']);
-  assert.deepEqual(choices('character'),['Mochi · Hearts','Yuzu · Foxfire','Sora · Orbit']);
+  assert.deepEqual(choices('character'),['Mochi · Hearts','Yuzu · Foxfire','Sora · Orbit',
+    'Luna · Moonrise','Rin · Nightfall','Kiko · Bamboo']);
   assert.equal(defaults.character,choices('character')[0]);
   assert.equal(defaults.motion,true);
   assert.ok(Buffer.byteLength(js)<196608);
@@ -1434,7 +1435,7 @@ test('Duo mount checks do no UI work while dark and resume on wake',()=>{
   assert.equal(m.timers.size,0);
 });
 
-test('all 48 Weeb layouts keep the right charge, expression and radio as power changes',()=>{
+test('all 96 Weeb layouts keep the right charge, expression and radio as power changes',()=>{
   const m=boot(defaults);
   const faces=new Set();
   for (const [index,character] of choices('character').entries()) {
@@ -1492,7 +1493,7 @@ test('all 48 Weeb layouts keep the right charge, expression and radio as power c
     }
     assert.equal(accents.size,8);
   }
-  assert.equal(faces.size,3);
+  assert.equal(faces.size,6);
   m.toggle(false);
   assert.deepEqual(hidden(m),[false,false,false]);
 });
@@ -1655,4 +1656,86 @@ test('Weeb motion falls back to a static character without retrying partial anim
   assert.equal(panel(m),root);
   assert.equal(attempts,3);
   assert.equal(m.timers.size,0);
+});
+
+test('new Weeb companions keep distinct charge reactions and rest at 20 percent',()=>{
+  const signatures=new Set();
+  for(const character of choices('character').slice(3)){
+    const {m,p}=powerFixture();
+    m.setPrefs({design:'Weeb',character,scale:90,auto:false,offsetX:7});
+    const u=panel(m), origin=u.frame(), groups=()=>weebGroups(m,u);
+    const change=(charge,charging,saver=false)=>{
+      Object.assign(m.state,{charge,charging,saver});
+      p.data(); m.tick(250);
+      assert.equal(panel(m),u);
+      assert.deepEqual(panel(m).frame(),origin);
+      assert.deepEqual(panel(m).transform(),[.9,0,0,.9,0,0]);
+      for(const g of groups()) for(const track of g.animations){
+        assert.equal(track.values.length,track.times.length);
+        assert.equal(track.times[0],0);
+        assert.equal(track.times.at(-1),1);
+        assert.ok(track.values.every(Number.isFinite));
+        assert.ok(track.times.every((v,i)=>!i || v>track.times[i-1]));
+        const delta=track.values.at(-1)-track.values[0];
+        assert.ok(Math.abs(delta)<.001 || (track.path==='transform.rotation.z' && Math.abs(delta-2*Math.PI)<.001));
+      }
+      for(const v of u.children.filter(child=>child.name==='UILabel'))assert.equal(v.backing?.animations.size||0,0);
+      return JSON.stringify(groups().map(g=>g.animations));
+    };
+    const ordinary=change(.21,0);
+    assert.equal(groups().length,5);
+    const original=groups();
+    assert.equal(change(.64,0),ordinary);
+    assert.ok(original.every((g,i)=>g===groups()[i]));
+    const nap=change(.2,0);
+    assert.equal(groups().length,3);
+    assert.ok(groups().every(g=>g.animations.every(t=>t.path!=='opacity')));
+    assert.equal(change(.01,0),nap);
+    const charging=change(.01,1);
+    assert.equal(groups().length,5);
+    assert.notEqual(ordinary,charging);
+    assert.equal(change(1,1),charging);
+    signatures.add(ordinary);signatures.add(charging);
+    change(.9,1,true); assert.equal(groups().length,0);
+    change(.9,0); assert.equal(groups().length,5);
+    p.lock(true); assert.equal(groups().length,0);
+    p.display(true,true); m.tick(60000); assert.equal(groups().length,0);
+    p.display(true,false); p.lock(false);assert.equal(groups().length,5);
+    m.setPrefs({motion:false});
+    change(.15,0); change(.2,1); assert.equal(groups().length,0);
+    m.setPrefs({motion:true});assert.equal(groups().length,5);
+    m.toggle(false);m.tick(3000);
+    assert.equal(groups().length,0);
+    assert.equal(p.repeats(),0); assert.equal(m.timers.size,0);
+    assert.deepEqual(hidden(m),[false,false,false]);
+  }
+  assert.equal(signatures.size,6);
+});
+
+test('continuous switching through all six companions, Duo and switch off/on respects saved size',()=>{
+  const m=boot({design:'Duo',scale:85,auto:false,offsetX:8});
+  for(const scale of [85,70,100,130]){
+    for(const character of choices('character')){
+      const previous=panel(m);
+      m.setPrefs({design:'Weeb',character,scale});
+      assert.equal(weebGroups(m,previous).length,0);
+      assert.equal(previous.window(),null);
+      const root=panel(m);
+      assert.equal(root.transform()[0],scale/100);
+      assert.equal(root.transform()[3],scale/100);
+      assert.equal(weebGroups(m,root).length,5);
+      m.toggle(false);
+      assert.equal(weebGroups(m,root).length,0);
+      assert.equal(panels(m).length,0);
+      m.toggle(true);
+      assert.equal(panel(m).transform()[0],scale/100);
+      assert.equal(weebGroups(m,panel(m)).length,5);
+    }
+    m.setPrefs({design:'Duo'});
+    assert.equal(panel(m).transform()[0],scale/100);
+    assert.deepEqual(displayed(m),['76%']);
+  }
+  m.toggle(false);m.tick(5000);
+  assert.equal(m.timers.size,0);
+  assert.deepEqual(hidden(m),[false,false,false]);
 });
